@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
 import { extractJson, readParseRequest, validateParse } from "../src/parse";
+import { endpointParse } from "../src/endpoint-parse";
 import { lastLine, spawnRunner } from "../src/run";
 import { claudeArgv, readBoundedInput, readRoutingConfig, routedParse, unavailable } from "../src/routed-parse";
 
@@ -10,6 +11,8 @@ const { values } = parseArgs({
     model: { type: "string", default: "haiku" },
     claude: { type: "string", default: "claude" },
     "routing-config": { type: "string" },
+    "base-url": { type: "string" },
+    "key-env": { type: "string" },
   },
 });
 
@@ -25,6 +28,14 @@ if (values["routing-config"] !== undefined) {
 } else {
   try {
     const req = readParseRequest(await new Response(Bun.stdin.stream()).text());
+    if (values["base-url"] !== undefined) {
+      const keyEnv = values["key-env"];
+      const key = keyEnv === undefined ? undefined : process.env[keyEnv];
+      if (keyEnv !== undefined && !key) throw new Error(`--key-env ${keyEnv} names an unset or empty variable`);
+      if (values.model === undefined || !process.argv.includes("--model")) throw new Error("--base-url needs --model");
+      process.stdout.write(`${JSON.stringify(await endpointParse(req, { baseUrl: values["base-url"], model: values.model, key }))}\n`);
+      process.exit(0);
+    }
     const out = await spawnRunner(claudeArgv(values.claude ?? "claude", values.model ?? "haiku", req.messages.system, "text"), req.messages.user);
     if (out.code !== 0) throw new Error(`claude exited ${out.code}: ${lastLine(out.stderr)}`);
     process.stdout.write(`${JSON.stringify(validateParse(extractJson(out.stdout), req))}\n`);

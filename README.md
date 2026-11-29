@@ -86,7 +86,7 @@ The Desk's command bar turns typed text into a proposal card. When the person co
 | `desk-exchange-decline --ical-account <name>` | (remover) | removes Exchange's own copy of an invitation the Desk declined, by UID, through EWS |
 | `desk-goal [--soma soma]` | `goal` | a draft Soma goal, through `soma goal add` |
 | `desk-note-tana [--target <nodeId>]` | `note` | a plain node in Tana, through the Tana Input API |
-| `desk-parse [--model haiku] [--claude claude]` | (parser) | nothing; prints a proposal |
+| `desk-parse [--model haiku] [--claude claude] [--base-url URL --model NAME [--key-env VAR]]` | (parser) | nothing; prints a proposal |
 | `desk-claude-json [--model haiku] [--claude claude]` | (model adapter) | nothing; reads Cortex's `{ sourcePolicy, messages }` on stdin, runs `claude -p` with tools off and prints the JSON answer. Exits non-zero with one stderr line when Claude Code is missing or its answer is not a JSON object |
 
 ### The writer contract
@@ -113,6 +113,8 @@ Cortex may run a parser before it builds the card. Its stdin gets `{ "text", "no
 `conversation` is offered when the stack has Ivy conversations. `desk-parse` answers it for a question or a request to think, discuss, brainstorm, decide or explore, and prefers it over `none`. Its fields are `{ "text" }`, always the typed text; Cortex ignores any other wording and starts the conversation itself, so no writer runs for this kind (cortex#3076).
 
 ### Read-only Balance parent proposals
+
+With `--base-url` (and a required `--model`), `desk-parse` posts the same two messages to `<base-url>/chat/completions` instead of running `claude`, with no temperature, and prints the same parse shape. `--key-env VAR` sends the value of that environment variable as a bearer token; without it no key is sent. An HTTP error, invalid JSON or an unusable answer exits non-zero so Cortex falls back to rules-only parsing. `--routing-config` is not combined with `--base-url`.
 
 The same configured `desk-parse` accepts a separate versioned operation:
 
