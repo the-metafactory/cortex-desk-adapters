@@ -16,6 +16,7 @@
     "desk-mail-send": "bin/desk-mail-send.ts",
     "desk-mail-dmarc": "bin/desk-mail-dmarc.ts",
     "desk-parse": "bin/desk-parse.ts",
+    "desk-claude-json": "bin/desk-claude-json.ts",
     "desk-calendar-create": "bin/desk-calendar-create.ts"
   },
   "scripts": {
