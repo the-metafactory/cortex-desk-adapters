@@ -11,8 +11,8 @@ function readObject(text: string): Record<string, unknown> {
   const trimmed = text.trim();
   const body = fenced.exec(trimmed)?.[1] ?? trimmed;
   const value: unknown = JSON.parse(body);
-  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("not a JSON object");
-  return Object.fromEntries(Object.entries(value));
+  if (!isRecord(value)) throw new Error("not a JSON object");
+  return value;
 }
 
 export async function claudeJsonMain(args: { model: string; claude: string; stdin: string; run: Runner }): Promise<ClaudeJsonResult> {
