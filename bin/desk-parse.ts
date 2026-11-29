@@ -8,7 +8,7 @@ import { claudeArgv, readBoundedInput, readRoutingConfig, routedParse, unavailab
 const started = Date.now();
 const { values } = parseArgs({
   options: {
-    model: { type: "string", default: "haiku" },
+    model: { type: "string" },
     claude: { type: "string", default: "claude" },
     "routing-config": { type: "string" },
     "base-url": { type: "string" },
@@ -32,7 +32,7 @@ if (values["routing-config"] !== undefined) {
       const keyEnv = values["key-env"];
       const key = keyEnv === undefined ? undefined : process.env[keyEnv];
       if (keyEnv !== undefined && !key) throw new Error(`--key-env ${keyEnv} names an unset or empty variable`);
-      if (values.model === undefined || !process.argv.includes("--model")) throw new Error("--base-url needs --model");
+      if (values.model === undefined) throw new Error("--base-url needs --model");
       process.stdout.write(`${JSON.stringify(await endpointParse(req, { baseUrl: values["base-url"], model: values.model, key }))}\n`);
       process.exit(0);
     }

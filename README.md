@@ -114,7 +114,7 @@ Cortex may run a parser before it builds the card. Its stdin gets `{ "text", "no
 
 ### Read-only Balance parent proposals
 
-With `--base-url` (and a required `--model`), `desk-parse` posts the same two messages to `<base-url>/chat/completions` instead of running `claude`, with no temperature, and prints the same parse shape. `--key-env VAR` sends the value of that environment variable as a bearer token; without it no key is sent. An HTTP error, invalid JSON or an unusable answer exits non-zero so Cortex falls back to rules-only parsing. `--routing-config` is not combined with `--base-url`.
+With `--base-url` (and a required `--model`, also accepted as `--model=NAME`), `desk-parse` posts the same two messages to `<base-url>/chat/completions` instead of running `claude`, with no temperature, and prints the same parse shape. `--key-env VAR` sends the value of that environment variable as a bearer token; without it no key is sent. Bearer tokens require HTTPS, except for HTTP endpoints on `localhost`, IPv4 loopback (`127.0.0.0/8`), or IPv6 loopback (`::1`). Redirects are refused. An HTTP error, invalid JSON or an unusable answer exits non-zero so Cortex falls back to rules-only parsing. `--routing-config` is not combined with `--base-url`.
 
 The same configured `desk-parse` accepts a separate versioned operation:
 
