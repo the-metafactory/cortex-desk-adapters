@@ -33,7 +33,7 @@ it("throws on an HTTP error, invalid JSON and a non-JSON answer", async () => {
 });
 
 it("desk-parse --base-url prints the parse and sends --key-env; exits 1 on error", async () => {
-  let auth: string | null = null;
+  let auth = null as string | null;
   let status = 200;
   const server = Bun.serve({ port: 0, fetch(r) { auth = r.headers.get("authorization"); return new Response(JSON.stringify({ choices: [{ message: { content: good } }] }), { status }); } });
   const input = JSON.stringify({ text: "note this", now: "2026-10-31T20:00:00+01:00", timeZone: "Europe/Zurich", kinds: ["note"], maps: [], messages: [{ role: "system", content: "S" }, { role: "user", content: "U" }] });
