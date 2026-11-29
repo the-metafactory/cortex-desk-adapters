@@ -17,7 +17,7 @@ Both wrap CLIs from a personal toolkit. They are examples of the contract as muc
 
 ## Two packages
 
-The root package, `cortex-desk-adapters`, holds the portable commands: `desk-ics`, `desk-imap`, `desk-ntfy`, `desk-mail-move`, `desk-mail-trash`, `desk-mail-draft`, `desk-mail-report`, `desk-mail-invite`, `desk-mail-send`, `desk-mail-dmarc`, `desk-parse` and `desk-calendar-create`, with the `mac/` binaries. The Bun workspace package in [`personal/`](personal), `cortex-desk-adapters-personal`, holds the commands that wrap the personal toolkit: `desk-calendar`, `desk-mail`, `desk-task`, `desk-task-close`, `desk-goal`, `desk-note-tana`, `desk-exchange-decline`, `desk-classify-mail` and `desk-codex-json`, with `personal-actions/` and `flows/`.
+The root package, `cortex-desk-adapters`, holds the portable commands: `desk-ics`, `desk-imap`, `desk-ntfy`, `desk-mail-move`, `desk-mail-trash`, `desk-mail-draft`, `desk-mail-report`, `desk-mail-invite`, `desk-mail-send`, `desk-mail-dmarc`, `desk-parse`, `desk-claude-json` and `desk-calendar-create`, with the `mac/` binaries. The Bun workspace package in [`personal/`](personal), `cortex-desk-adapters-personal`, holds the commands that wrap the personal toolkit: `desk-calendar`, `desk-mail`, `desk-task`, `desk-task-close`, `desk-goal`, `desk-note-tana`, `desk-exchange-decline`, `desk-classify-mail` and `desk-codex-json`, with `personal-actions/` and `flows/`.
 
 The old paths `bin/<personal command>.ts` still run those commands. They are one-line re-exports into `personal/bin/` and stay for one release; point your stack config at `personal/bin/` meanwhile. `bun scripts/check-portable.ts` (also run by `bun test`) fails when a module reachable from a root `bin` entry imports from `personal/`.
 
@@ -87,6 +87,7 @@ The Desk's command bar turns typed text into a proposal card. When the person co
 | `desk-goal [--soma soma]` | `goal` | a draft Soma goal, through `soma goal add` |
 | `desk-note-tana [--target <nodeId>]` | `note` | a plain node in Tana, through the Tana Input API |
 | `desk-parse [--model haiku] [--claude claude]` | (parser) | nothing; prints a proposal |
+| `desk-claude-json [--model haiku] [--claude claude]` | (model adapter) | nothing; reads Cortex's `{ sourcePolicy, messages }` on stdin, runs `claude -p` with tools off and prints the JSON answer. Exits non-zero with one stderr line when Claude Code is missing or its answer is not a JSON object |
 
 ### The writer contract
 
