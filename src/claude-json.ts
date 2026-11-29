@@ -1,4 +1,5 @@
 import { claudeArgv } from "./routed-parse";
+import { isRecord } from "./guards";
 import { readDeskMessages } from "./desk-messages";
 import { lastLine, type Runner } from "./run";
 
@@ -17,12 +18,18 @@ function readObject(text: string): Record<string, unknown> {
 export async function claudeJsonMain(args: { model: string; claude: string; stdin: string; run: Runner }): Promise<ClaudeJsonResult> {
   const fail = (message: string): ClaudeJsonResult => ({ code: 1, stdout: "", stderr: `desk-claude-json: ${message}\n` });
   let messages;
-  try { messages = readDeskMessages(JSON.parse(args.stdin)); } catch (error) { return fail(error instanceof Error ? error.message : "invalid request"); }
+  try {
+    const body: unknown = JSON.parse(args.stdin);
+    if (!isRecord(body) || body.sourcePolicy !== "cloud") return fail("request is not approved for cloud models (sourcePolicy must be cloud)");
+    messages = readDeskMessages(body);
+  } catch (error) { return fail(error instanceof Error ? error.message : "invalid request"); }
   let out;
   try {
     out = await args.run(claudeArgv(args.claude, args.model, messages.system, "text"), messages.user);
-  } catch {
-    return fail("Claude Code is not installed (claude was not found on PATH)");
+  } catch (error) {
+    const code = isRecord(error) ? error.code : undefined;
+    if (code === "ENOENT" || !(error instanceof Error)) return fail("Claude Code is not installed (claude was not found on PATH)");
+    return fail(`could not start claude: ${error.message.split("\n")[0]}`);
   }
   if (out.code !== 0) return fail(`claude exited ${out.code}: ${lastLine(out.stderr)}`);
   try {

@@ -15,11 +15,28 @@ describe("claudeJsonMain", () => {
     expect(seen?.stdin).toBe("USER");
   });
   it("reports a missing claude on one stderr line", async () => {
-    const r = await claudeJsonMain({ model: "haiku", claude: "claude", stdin: request, run: async () => { throw new Error("ENOENT"); } });
+    const r = await claudeJsonMain({ model: "haiku", claude: "claude", stdin: request, run: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); } });
     expect(r.code).toBe(1);
     expect(r.stdout).toBe("");
     expect(r.stderr.trim().split("\n")).toHaveLength(1);
     expect(r.stderr).toContain("Claude Code is not installed");
+  });
+  it("reports other launch failures with their cause", async () => {
+    const r = await claudeJsonMain({ model: "haiku", claude: "claude", stdin: request, run: async () => { throw Object.assign(new Error("permission denied"), { code: "EACCES" }); } });
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("permission denied");
+    expect(r.stderr).not.toContain("not installed");
+  });
+  it("never calls claude unless the source policy is cloud", async () => {
+    let called = false;
+    const run: Runner = async () => { called = true; return { code: 0, stdout: "{}", stderr: "" }; };
+    for (const policy of ["local", undefined]) {
+      const stdin = JSON.stringify({ sourcePolicy: policy, messages: [{ role: "system", content: "S" }, { role: "user", content: "U" }] });
+      const r = await claudeJsonMain({ model: "haiku", claude: "claude", stdin, run });
+      expect(r.code).toBe(1);
+      expect(r.stdout).toBe("");
+    }
+    expect(called).toBe(false);
   });
   it("prints nothing when claude's answer is not JSON", async () => {
     const r = await claudeJsonMain({ model: "haiku", claude: "claude", stdin: request, run: run('sure! {"a":1}') });
