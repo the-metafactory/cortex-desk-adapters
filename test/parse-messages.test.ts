@@ -45,6 +45,7 @@ it("sends the system message as the system prompt and the user message as stdin,
   expect(out.code).toBe(0);
   expect(JSON.parse(out.stdout)).toEqual({ kind: "note", fields: { text: "note this" } });
   const [call] = await f.calls();
+  expect(call.argv[call.argv.indexOf("--model") + 1]).toBe("haiku");
   expect(call.argv[call.argv.indexOf("--system-prompt") + 1]).toBe("Cortex system prompt");
   expect(call.input).toBe("Cortex user prompt\nwith two lines");
   expect(call.argv[call.argv.indexOf("--tools") + 1]).toBe("");
