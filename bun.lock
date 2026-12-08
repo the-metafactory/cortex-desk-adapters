@@ -25,6 +25,7 @@
         "desk-goal": "bin/desk-goal.ts",
         "desk-note-tana": "bin/desk-note-tana.ts",
         "desk-tana-login": "bin/desk-tana-login.ts",
+        "desk-tana-todos": "bin/desk-tana-todos.ts",
         "desk-exchange-decline": "bin/desk-exchange-decline.ts",
         "desk-classify-mail": "bin/desk-classify-mail.ts",
         "desk-codex-json": "bin/desk-codex-json.ts",
