@@ -77,7 +77,7 @@ async function keychain<T>(op: () => Promise<T>): Promise<T> {
 const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
 
 /** Runs one request, its body read included, under a deadline: the signal aborts it, and the race ends a fetch that ignores the signal. */
-async function withDeadline<T>(timeoutMs: number, what: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+export async function withDeadline<T>(timeoutMs: number, what: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
@@ -385,15 +385,31 @@ export const tokenDeps = (env: Env): TokenDeps => ({
   sleep: (ms) => Bun.sleep(ms),
 });
 
-/** Bin plumbing: print the result line, or the failure as one stderr line and exit 1. */
-export async function runTana(main: () => Promise<string | void>): Promise<never> {
+export interface Outcome {
+  code: 0 | 1;
+  stdout: string;
+  stderr: string;
+}
+
+/**
+ * Runs a command's main: its result line on stdout and the notes it gave on stderr, exit 0; or, on failure, nothing on
+ * stdout and the failure as one stderr line, exit 1.
+ */
+export async function settle(main: (note: (line: string) => void) => Promise<string | void>): Promise<Outcome> {
+  const notes: string[] = [];
   try {
-    const line = await main();
-    if (line) process.stdout.write(`${line}\n`);
-    process.exit(0);
+    const line = await main((note) => notes.push(note));
+    return { code: 0, stdout: line ? `${line}\n` : "", stderr: notes.map((n) => `${n}\n`).join("") };
   } catch (error) {
     const sentence = error instanceof Refusal ? error.message : `The Tana command failed: ${(error as Error).message}`;
-    process.stderr.write(`${sentence.replace(/\s*\n\s*/g, " ")}\n`);
-    process.exit(1);
+    return { code: 1, stdout: "", stderr: `${sentence.replace(/\s*\n\s*/g, " ")}\n` };
   }
+}
+
+/** Bin plumbing: print the result line, or the failure as one stderr line and exit 1. */
+export async function runTana(main: (note: (line: string) => void) => Promise<string | void>): Promise<never> {
+  const outcome = await settle(main);
+  process.stderr.write(outcome.stderr);
+  process.stdout.write(outcome.stdout);
+  process.exit(outcome.code);
 }

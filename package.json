@@ -28,7 +28,7 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "@the-metafactory/cortex": "https://codeload.github.com/the-metafactory/cortex/tar.gz/refs/tags/v6.36.1",
+    "@the-metafactory/cortex": "https://codeload.github.com/the-metafactory/cortex/tar.gz/f90aaef6a385cb0de8d58320da80d28f3470ea54",
     "imapflow": "^1.1.1",
     "zod": "4.3.6"
   },

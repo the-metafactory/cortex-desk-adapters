@@ -15,6 +15,7 @@ import type {
   SourceEvent,
   SourceMail,
   SourceSent,
+  SourceTodo,
   WriterRequest,
 } from "@the-metafactory/cortex/desk-sdk";
 
@@ -30,6 +31,7 @@ export {
   SourceEventSchema,
   SourceMailSchema,
   SourceOutputSchema,
+  SourceTodoSchema,
   WriterAnswer,
 } from "@the-metafactory/cortex/desk-sdk";
 export type { AskCard, AskFields, AskKind, ParserRequest, WriterRequest } from "@the-metafactory/cortex/desk-sdk";
@@ -37,6 +39,7 @@ export type { AskCard, AskFields, AskKind, ParserRequest, WriterRequest } from "
 export type DeskSourceEvent = SourceEvent;
 export type DeskSourceMail = SourceMail;
 export type DeskSourceSentMail = SourceSent;
+export type DeskSourceTodo = SourceTodo;
 export type DeskMailHeaders = MailHeaders;
 export type DeskMailInvitation = MailInvitation;
 export type DeskMailLink = MailLink;
