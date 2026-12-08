@@ -17,7 +17,7 @@ Both wrap CLIs from a personal toolkit. They are examples of the contract as muc
 
 ## Two packages
 
-The root package, `cortex-desk-adapters`, holds the portable commands: `desk-ics`, `desk-imap`, `desk-ntfy`, `desk-mail-move`, `desk-mail-trash`, `desk-mail-draft`, `desk-mail-report`, `desk-mail-invite`, `desk-mail-send`, `desk-mail-dmarc`, `desk-parse`, `desk-claude-json` and `desk-calendar-create`, with the `mac/` binaries. The Bun workspace package in [`personal/`](personal), `cortex-desk-adapters-personal`, holds the commands that wrap the personal toolkit: `desk-calendar`, `desk-mail`, `desk-task`, `desk-task-close`, `desk-goal`, `desk-note-tana`, `desk-exchange-decline`, `desk-classify-mail` and `desk-codex-json`, with `personal-actions/` and `flows/`.
+The root package, `cortex-desk-adapters`, holds the portable commands: `desk-ics`, `desk-imap`, `desk-ntfy`, `desk-mail-move`, `desk-mail-trash`, `desk-mail-draft`, `desk-mail-report`, `desk-mail-invite`, `desk-mail-send`, `desk-mail-dmarc`, `desk-parse`, `desk-claude-json` and `desk-calendar-create`, with the `mac/` binaries. The Bun workspace package in [`personal/`](personal), `cortex-desk-adapters-personal`, holds the commands that wrap the personal toolkit: `desk-calendar`, `desk-mail`, `desk-task`, `desk-task-close`, `desk-goal`, `desk-note-tana`, `desk-tana-login`, `desk-exchange-decline`, `desk-classify-mail` and `desk-codex-json`, with `personal-actions/` and `flows/`.
 
 The old paths `bin/<personal command>.ts` still run those commands. They are one-line re-exports into `personal/bin/` and stay for one release; point your stack config at `personal/bin/` meanwhile. `bun scripts/check-portable.ts` (also run by `bun test`) fails when a module reachable from a root `bin` entry imports from `personal/`.
 
@@ -319,6 +319,20 @@ mc:
 ```
 
 For the Mini, use `personal/flows/desk-mail-triage-mini.yaml` with `--timeout-ms 150000` and Cortex `timeoutSeconds: 180`. This profile changes only the research deadline to 150 seconds. The CLI ends within 153 seconds, with 3 seconds beyond the research ceiling; Cortex allows another 27 seconds. This requires a Cortex version that accepts a 180-second classifier timeout. Tools, rounds, prompts and answer validation match the default flow. Start with `maxPerPass: 1` while qualifying a shared local model, and check other model clients before increasing the batch. Historical search results can contain stale UID/mailbox references after mail moves or deletion; a longer deadline does not repair that index.
+
+## Signing in to Tana's MCP server
+
+Reading Tana needs its hosted MCP server (`https://app.tana.inc/mcp`), not the Input API token `desk-note-tana` uses. Sign in once on the host that runs Cortex, in the principal's logged-in session:
+
+```sh
+personal/bin/desk-tana-login.ts
+```
+
+It finds the authorization server through the MCP server's protected-resource metadata, registers a public client through dynamic client registration, and opens the browser at the authorization page with an S256 PKCE challenge and a random `state`. The answer comes back to `http://127.0.0.1:<random port>/callback`; a `state` that does not match, or an answer after 5 minutes, fails the login and stores nothing. It stores the client id, the token endpoint and the refresh token as one item in the macOS Keychain (service `cortex-desk-adapters.tana`, through `Bun.secrets`, so the token never appears in argv) and prints only `Signed in to Tana.`.
+
+Commands that read Tana get an access token from `accessToken` in [`personal/src/tana-oauth.ts`](personal/src/tana-oauth.ts). It returns the cached access token while that has more than a minute left; the token and its expiry sit in the same Keychain item, never in a file. Otherwise it refreshes. The refresh token rotates, so the refresh and the store of the new tokens run under a lock directory at `$XDG_STATE_HOME/cortex-desk-adapters/tana-oauth.lock` (broken after 60 s), every request to Tana ends after 15 s, and the new tokens are stored before the call returns. A holder only removes the lock it created. When Tana refuses the refresh (`invalid_grant`) the command exits 1 with `Tana sign-in expired. Run desk-tana-login on this host.`
+
+The Keychain item is readable only from a process in the principal's logged-in session, so Cortex must run as a LaunchAgent (`~/Library/LaunchAgents`), not a LaunchDaemon. Without Keychain access the command fails with a message that names the Keychain.
 
 ## Develop
 
