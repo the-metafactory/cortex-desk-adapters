@@ -3,7 +3,7 @@ import type { DeskSourceTodo } from "../../src/cortex-contract";
 import { isRecord } from "../../src/guards";
 import { Refusal } from "../../src/writers";
 import { nodeUrl } from "./tana";
-import { FETCH_TIMEOUT_MS, SIGN_IN_EXPIRED, TANA_MCP_URL, withDeadline, type Fetch } from "./tana-oauth";
+import { clip, squash, type McpClient } from "./tana-mcp";
 
 /**
  * desk-tana-todos: every open (unchecked) node tagged #todo, read through Tana's hosted MCP server, as Desk `todo` items.
@@ -17,103 +17,6 @@ export const NOTE_MAX = 4000;
 /** Tana's system "Due date" field. */
 export const DUE_FIELD = "SYS_A61";
 const READ_CONCURRENCY = 4;
-const PROTOCOL_VERSION = "2025-06-18";
-
-/** One tool call on Tana's MCP server; resolves the text the tool answered, rejects with a Refusal. */
-export interface McpClient {
-  call(tool: string, args: Record<string, unknown>, what: string): Promise<string>;
-}
-
-export interface McpDeps {
-  fetch: Fetch;
-  token: () => Promise<string>;
-  url?: string;
-  timeoutMs?: number;
-}
-
-const oneLine = (s: string, max = 200): string => {
-  const t = s.replace(/\s+/g, " ").trim();
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
-};
-
-/** The JSON-RPC message in a response body: plain JSON, or the last data event of a text/event-stream answer. */
-function rpcMessage(text: string, contentType: string): unknown {
-  if (contentType.includes("text/event-stream")) {
-    const events = text.split(/\r?\n\r?\n/).map((block) =>
-      block.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trimStart()).join("\n"),
-    );
-    text = events.filter(Boolean).pop() ?? "";
-  }
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
-/** A client for Tana's MCP server over streamable HTTP: one initialize per client, then tools/call requests. */
-export function mcpClient(deps: McpDeps): McpClient {
-  const url = deps.url ?? TANA_MCP_URL;
-  const timeoutMs = deps.timeoutMs ?? FETCH_TIMEOUT_MS;
-  let token: Promise<string> | undefined;
-  let session: string | undefined;
-  let ready: Promise<void> | undefined;
-  let nextId = 1;
-
-  const post = async (message: Record<string, unknown>, what: string): Promise<unknown> => {
-    token ??= deps.token();
-    const bearer = await token;
-    return withDeadline(timeoutMs, what, async (signal) => {
-      let response: Response;
-      try {
-        response = await deps.fetch(url, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${bearer}`,
-            "Content-Type": "application/json",
-            Accept: "application/json, text/event-stream",
-            "MCP-Protocol-Version": PROTOCOL_VERSION,
-            ...(session ? { "Mcp-Session-Id": session } : {}),
-          },
-          body: JSON.stringify(message),
-          signal,
-        });
-      } catch (error) {
-        throw new Refusal(`Tana's MCP server could not be reached for the ${what} (${(error as Error).message}).`);
-      }
-      if (response.status === 401) throw new Refusal(SIGN_IN_EXPIRED);
-      if (!response.ok) throw new Refusal(`Tana's MCP server answered the ${what} with HTTP ${response.status}.`);
-      session = response.headers.get("mcp-session-id") ?? session;
-      if (!("id" in message)) return undefined;
-      const body = rpcMessage(await response.text(), response.headers.get("content-type") ?? "");
-      if (!isRecord(body)) throw new Refusal(`Tana's answer to the ${what} could not be read.`);
-      if (isRecord(body.error)) throw new Refusal(`Tana's MCP server refused the ${what}: ${oneLine(String(body.error.message ?? "no reason given"))}`);
-      return body.result;
-    });
-  };
-
-  const initialize = async (): Promise<void> => {
-    await post(
-      { jsonrpc: "2.0", id: nextId++, method: "initialize", params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "desk-tana-todos", version: "1" } } },
-      "MCP handshake",
-    );
-    await post({ jsonrpc: "2.0", method: "notifications/initialized" }, "MCP handshake");
-  };
-
-  return {
-    async call(tool, args, what) {
-      ready ??= initialize();
-      await ready;
-      const result = await post({ jsonrpc: "2.0", id: nextId++, method: "tools/call", params: { name: tool, arguments: args } }, what);
-      const content = isRecord(result) && Array.isArray(result.content) ? result.content : undefined;
-      const text = content?.find((c): c is { type: "text"; text: string } => isRecord(c) && c.type === "text" && typeof c.text === "string")?.text;
-      if (text === undefined) throw new Refusal(`Tana's answer to the ${what} could not be read.`);
-      if (isRecord(result) && result.isError === true) throw new Refusal(`Tana's MCP server refused the ${what}: ${oneLine(text)}`);
-      return text;
-    },
-  };
-}
-
 interface FoundNode {
   id: string;
   name: string;
@@ -145,8 +48,6 @@ function readPage(text: string, what: string): FoundNode[] {
   }));
 }
 
-const clip = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
-
 const localDate = (ms: number, timeZone?: string): string =>
   new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(ms);
 
@@ -177,20 +78,26 @@ export interface TodoList {
   items: DeskSourceTodo[];
   /** Open todos left out because their title is empty. */
   skipped: number;
+  /** Todos printed without a due date although Tana has one set, because it could not be read. */
+  unreadDue: number;
 }
 
 /** Every open, non-template node with the todo tag (or a tag extending it), with its due date when it has one. */
 export async function listTodos(client: McpClient, opts: TodoOptions): Promise<TodoList> {
   const scope = opts.workspace ? { workspaceIds: [opts.workspace] } : {};
   const open = [{ hasType: opts.tag }, { not: { is: "done" } }, { not: { is: "template" } }];
-  await client.call("get_tag_schema", { tagId: opts.tag, includeEditInstructions: false }, "check of the todo tag");
-  const found = readPage(await client.call("search_nodes", { query: { and: open }, limit: PAGE_LIMIT, ...scope }, "search for open todos"), "search for open todos");
-  const withDue = readPage(
-    await client.call("search_nodes", { query: { and: [...open, { field: { fieldId: DUE_FIELD, state: "set" } }] }, limit: PAGE_LIMIT, ...scope }, "search for due dates"),
-    "search for due dates",
-  );
-  const todos = found.filter((n) => !n.template);
-  const titled = todos.filter((n) => n.name.replace(/\s+/g, " ").trim());
+  const [anyText, openText, dueText] = await Promise.all([
+    client.call("search_nodes", { query: { hasType: opts.tag }, limit: 1, ...scope }, "check of the todo tag"),
+    client.call("search_nodes", { query: { and: open }, limit: PAGE_LIMIT, ...scope }, "search for open todos"),
+    client.call("search_nodes", { query: { and: [...open, { field: { fieldId: DUE_FIELD, state: "set" } }] }, limit: PAGE_LIMIT, ...scope }, "search for due dates"),
+  ]);
+  if (readPage(anyText, "check of the todo tag").length === 0) {
+    throw new Refusal(`No node in the searched workspace carries the tag ${opts.tag}, so the list would be empty; check --tag and --workspace.`);
+  }
+  const found = readPage(openText, "search for open todos");
+  const withDue = readPage(dueText, "search for due dates");
+  const todos = found.filter((n) => !n.template).map((n) => ({ ...n, name: squash(n.name) }));
+  const titled = todos.filter((n) => n.name);
   const dueIds = new Set(withDue.map((n) => n.id));
   const dues = new Map(
     await inBatches(titled.filter((n) => dueIds.has(n.id)), READ_CONCURRENCY, async (n) => {
@@ -205,14 +112,15 @@ export async function listTodos(client: McpClient, opts: TodoOptions): Promise<T
     return {
       kind: "todo",
       id: n.id,
-      title: clip(n.name.replace(/\s+/g, " ").trim(), TITLE_MAX),
+      title: clip(n.name, TITLE_MAX),
       url: nodeUrl(n.id),
       ...(note ? { note: clip(note, NOTE_MAX) } : {}),
       ...(due ? { dueDate: due } : {}),
       ...(created ? { createdAt: created } : {}),
     };
   });
-  return { items, skipped: todos.length - titled.length };
+  const unreadDue = [...dues.values()].filter((d) => d === undefined).length;
+  return { items, skipped: todos.length - titled.length, unreadDue };
 }
 
 const TANA_ID = /^[\w-]{1,64}$/;
@@ -229,5 +137,6 @@ export async function todosMain(argv: string[], client: McpClient, note: (line: 
   if (values.workspace !== undefined && !TANA_ID.test(values.workspace)) throw new Refusal(`"${values.workspace}" is not a Tana workspace id.`);
   const list = await listTodos(client, { tag: values.tag, workspace: values.workspace, timeZone });
   if (list.skipped) note(`Skipped ${list.skipped} open Tana todo${list.skipped === 1 ? "" : "s"} with an empty title.`);
+  if (list.unreadDue) note(`Printed ${list.unreadDue} Tana todo${list.unreadDue === 1 ? "" : "s"} without a due date because Tana's due date could not be read.`);
   return JSON.stringify({ items: list.items });
 }

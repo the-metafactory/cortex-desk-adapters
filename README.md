@@ -339,9 +339,11 @@ The Keychain item is readable only from a process in the principal's logged-in s
 
 `desk-tana-todos --tag <tagId> [--workspace <workspaceId>]` is a source that prints every open `#todo` in Tana as a `todo` item. `--tag` is the id of the todo supertag (Tana shows it in the tag's settings; `list_tags` on the MCP server lists it); nodes with a tag that extends it count too. `--workspace` limits the search to one workspace; without it the MCP server searches its default workspace. It signs in with the stored `desk-tana-login` sign-in and asks the hosted MCP server for:
 
-- the tag, so a wrong `--tag` fails instead of printing an empty list that would clear Balance;
+- whether any node in the searched workspace carries the tag, so a wrong `--tag` or `--workspace` fails instead of printing an empty list that would clear Balance;
 - every node with the tag that is not done and not a template, in one `search_nodes` call of up to 1000 nodes. The server has no next page, so an answer of 1000 nodes fails the run as possibly incomplete;
-- the open todos that have a `Due date`, and for each of those its outline (`read_node` with raw dates), from which the due date is read as a local calendar date.
+- the open todos that have a `Due date`, and for each of those its outline (`read_node` with raw dates), from which the due date is read as a local calendar date. A set due date it cannot read leaves the todo without one and is counted in a stderr line.
+
+The three searches run at once. The MCP client is in [`personal/src/tana-mcp.ts`](personal/src/tana-mcp.ts).
 
 A supertag definition, a node in the trash and a node with an empty title are not printed; the empty titles are counted in one stderr line. The `url` is `https://app.tana.inc/?nodeid=<id>`, the `note` the node's description (at most 4000 characters), the `title` at most 500 characters, and `createdAt` the node's creation time. When the sign-in is missing or expired, a request fails or times out (15 s), or an answer cannot be read, it prints nothing on stdout, writes one line to stderr and exits 1, so Cortex keeps the rows it has.
 

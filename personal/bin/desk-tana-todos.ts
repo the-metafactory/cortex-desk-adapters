@@ -6,7 +6,8 @@
  * Usage: desk-tana-todos --tag <tagId> [--workspace <workspaceId>]
  */
 import { accessToken, runTana, tokenDeps } from "../src/tana-oauth";
-import { mcpClient, todosMain } from "../src/tana-todos";
+import { mcpClient } from "../src/tana-mcp";
+import { todosMain } from "../src/tana-todos";
 
-const client = mcpClient({ fetch: (url, init) => fetch(url, init), token: () => accessToken(tokenDeps(process.env)) });
+const client = mcpClient({ name: "desk-tana-todos", fetch: (url, init) => fetch(url, init), token: () => accessToken(tokenDeps(process.env)) });
 await runTana((note) => todosMain(process.argv.slice(2), client, note));

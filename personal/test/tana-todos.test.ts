@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { SourceOutputSchema, SourceTodoSchema } from "../../src/cortex-contract";
 import { Refusal } from "../../src/writers";
 import { accessToken, settle, SIGN_IN_EXPIRED, TANA_MCP_URL, type Fetch } from "../src/tana-oauth";
-import { dueDate, mcpClient, PAGE_LIMIT, todosMain, type McpClient } from "../src/tana-todos";
+import { mcpClient, type McpClient } from "../src/tana-mcp";
+import { dueDate, PAGE_LIMIT, todosMain } from "../src/tana-todos";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "tana-todos");
 const recorded = (name: string): string => readFileSync(join(FIXTURES, name), "utf8");
@@ -19,7 +20,7 @@ function recordedClient(override: Partial<Record<"tag" | "open" | "due" | "read"
   const client: McpClient = {
     async call(tool, args) {
       calls.push({ tool, args });
-      if (tool === "get_tag_schema") return override.tag ? override.tag() : "# Tag definition: todo (id:tagTodo)";
+      if (tool === "search_nodes" && args.limit === 1) return override.tag ? override.tag() : JSON.stringify([{ id: "todoA1", name: "Renew the passport" }]);
       if (tool === "search_nodes") {
         const due = JSON.stringify(args.query).includes("SYS_A61");
         if (due) return override.due ? override.due() : recorded("search-due.json");
@@ -49,7 +50,8 @@ it("prints every open todo from the recorded pages as SDK todo items and exits 0
   SourceOutputSchema.parse(printed);
   for (const item of printed.items) expect(SourceTodoSchema.parse(item)).toEqual(item);
   expect(calls.filter((c) => c.tool === "read_node").map((c) => c.args.nodeId)).toEqual(["todoA1", "todoC3"]);
-  const searches = calls.filter((c) => c.tool === "search_nodes");
+  expect(calls.find((c) => c.args.limit === 1)?.args.query).toEqual({ hasType: "tagTodo" });
+  const searches = calls.filter((c) => c.tool === "search_nodes" && c.args.limit !== 1);
   expect(searches).toHaveLength(2);
   for (const s of searches) {
     expect(s.args.limit).toBe(PAGE_LIMIT);
@@ -109,10 +111,24 @@ it("exits 1 when a search comes back full, because Tana offers no next page", as
   expect(out.stderr).toContain("may be incomplete");
 });
 
-it("prints a todo without a due date when its outline names none", async () => {
+it("prints a todo whose set due date cannot be read without it, and says so on stderr", async () => {
   const out = await run(recordedClient({ read: () => "- Renew the passport #todo" }).client);
   expect(out.code).toBe(0);
   expect(JSON.parse(out.stdout).items.some((i: { dueDate?: string }) => i.dueDate)).toBe(false);
+  expect(out.stderr).toContain("Printed 2 Tana todos without a due date because Tana's due date could not be read.\n");
+});
+
+it("exits 1 instead of printing an empty list when no node in the searched workspace carries the tag", async () => {
+  const { client } = recordedClient({ tag: () => "[]", open: () => "[]", due: () => "[]" });
+  const out = await run(client, ["--tag", "otherTag", "--workspace", "ws2"]);
+  expect(out.code).toBe(1);
+  expect(out.stdout).toBe("");
+  expect(out.stderr).toBe("No node in the searched workspace carries the tag otherTag, so the list would be empty; check --tag and --workspace.\n");
+});
+
+it("prints an empty list when the tag is in use but no todo is open", async () => {
+  const out = await run(recordedClient({ open: () => "[]", due: () => "[]" }).client);
+  expect(out).toEqual({ code: 0, stdout: '{"items":[]}\n', stderr: "" });
 });
 
 it("refuses to run without a usable --tag", async () => {
@@ -154,6 +170,7 @@ it("exits 1 with the sign-in-again message when the stored sign-in has expired",
   const tokenFetch: Fetch = async () => Response.json({ error: "invalid_grant" }, { status: 400 });
   const mcpCalls: string[] = [];
   const client = mcpClient({
+    name: "desk-tana-todos",
     fetch: async (url) => {
       mcpCalls.push(url);
       return new Response("unexpected", { status: 500 });
@@ -198,10 +215,11 @@ it("speaks MCP over HTTP: one handshake, bearer token, then tools/call; reads JS
     return Response.json(body);
   });
   let tokens = 0;
-  const client = mcpClient({ fetch, token: async () => (tokens++, "at-test") });
+  const client = mcpClient({ name: "desk-tana-todos", fetch, token: async () => (tokens++, "at-test") });
   expect(await client.call("get_tag_schema", { tagId: "t" }, "check")).toBe("answer from get_tag_schema");
   expect(await client.call("search_nodes", { query: {} }, "search")).toBe("answer from search_nodes");
   expect(seen.map((s) => s.message.method)).toEqual(["initialize", "notifications/initialized", "tools/call", "tools/call"]);
+  expect((seen[0]!.message.params as { clientInfo: { name: string } }).clientInfo.name).toBe("desk-tana-todos");
   expect(seen.every((s) => s.headers.get("authorization") === "Bearer at-test")).toBe(true);
   expect(tokens).toBe(1);
 });
@@ -215,13 +233,14 @@ it("turns a tool error, an HTTP error and a 401 into one plain sentence", async 
     [new Response("<html>", { headers: { "Content-Type": "text/html" } }), "Tana's answer to the search could not be read."],
   ];
   for (const [answer, sentence] of cases) {
-    const client = mcpClient({ fetch: fakeServer(() => answer).fetch, token: async () => "at" });
+    const client = mcpClient({ name: "desk-tana-todos", fetch: fakeServer(() => answer).fetch, token: async () => "at" });
     await expect(client.call("search_nodes", {}, "search")).rejects.toThrow(sentence);
   }
 });
 
 it("ends a call that gets no answer by the deadline", async () => {
   const client = mcpClient({
+    name: "desk-tana-todos",
     fetch: (_url, init) => new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted")))),
     token: async () => "at",
     timeoutMs: 20,
