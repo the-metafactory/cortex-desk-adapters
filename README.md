@@ -17,7 +17,7 @@ Both wrap CLIs from a personal toolkit. They are examples of the contract as muc
 
 ## Two packages
 
-The root package, `cortex-desk-adapters`, holds the portable commands: `desk-ics`, `desk-imap`, `desk-ntfy`, `desk-mail-move`, `desk-mail-trash`, `desk-mail-draft`, `desk-mail-report`, `desk-mail-invite`, `desk-mail-send`, `desk-mail-dmarc`, `desk-parse`, `desk-claude-json` and `desk-calendar-create`, with the `mac/` binaries. The Bun workspace package in [`personal/`](personal), `cortex-desk-adapters-personal`, holds the commands that wrap the personal toolkit: `desk-calendar`, `desk-mail`, `desk-task`, `desk-task-close`, `desk-goal`, `desk-note-tana`, `desk-tana-login`, `desk-exchange-decline`, `desk-classify-mail` and `desk-codex-json`, with `personal-actions/` and `flows/`.
+The root package, `cortex-desk-adapters`, holds the portable commands: `desk-ics`, `desk-imap`, `desk-ntfy`, `desk-mail-move`, `desk-mail-trash`, `desk-mail-draft`, `desk-mail-report`, `desk-mail-invite`, `desk-mail-send`, `desk-mail-dmarc`, `desk-parse`, `desk-claude-json` and `desk-calendar-create`, with the `mac/` binaries. The Bun workspace package in [`personal/`](personal), `cortex-desk-adapters-personal`, holds the commands that wrap the personal toolkit: `desk-calendar`, `desk-mail`, `desk-task`, `desk-task-close`, `desk-goal`, `desk-note-tana`, `desk-tana-login`, `desk-tana-todos`, `desk-exchange-decline`, `desk-classify-mail` and `desk-codex-json`, with `personal-actions/` and `flows/`.
 
 The old paths `bin/<personal command>.ts` still run those commands. They are one-line re-exports into `personal/bin/` and stay for one release; point your stack config at `personal/bin/` meanwhile. `bun scripts/check-portable.ts` (also run by `bun test`) fails when a module reachable from a root `bin` entry imports from `personal/`.
 
@@ -31,6 +31,7 @@ A source prints `{ "events"?: [...], "items"?: [...] }` on stdout and exits 0. T
 - `headers` (`DeskMailHeaders`) holds what later Desk steps read from the message headers: `listId`, `listUnsubscribe`, `listUnsubscribePost`, `authResults` (`{ spf?, dkim?, dmarc?, dkimDomains?, spfDomain? }`, the verdicts of the topmost Authentication-Results header, the signing domains of its passing DKIM signatures, and the domain SPF checked, from smtp.mailfrom), `replyTo` and `inReplyTo`. Every field is optional. Cortex treats the values as untrusted data and drops a malformed field without dropping the mail.
 - `invitation` (`DeskMailInvitation`) is the meeting request a mail carries in a text/calendar part (iTIP `METHOD:REQUEST`): `uid`, `sequence`, `summary`, `start`, `end`, `allDay`, `location`, `organizer`, `attendee` (the principal, found by the account's own addresses, with `status`, the PARTSTAT), `recurring` and the number of `attendees`. `desk-mail` reads it for every listed message, read or unread, read-only, so reading a mail in another client does not drop its invitation. It leaves `invitation` out when the account's Sent folders hold an iTIP `METHOD:REPLY` with the same UID and a SEQUENCE at least as new (the principal answered in another client), or when the event is over (its end, or its start without an end; a recurring invitation is never over). Its look-back covers the longer of `--days` and `--invite-days` (default 14, at most 60): Sent for replies, and INBOX mail that `--days` and `--limit` did not list, read only for its invitation: it scans at most the newest `--invite-scan` messages (default 200, at most 1000) in INBOX and in each Sent folder, and adds at most `--invite-limit` mails (default 10, at most 50) whose invitation is still open. It adds no other older mail. A cancellation, a reply or a request without UID, start or organizer is not an invitation.
 - `links` (`DeskMailLink[]`, at most 20) are the links of the HTML body whose whole visible text names a host, as `{ text, href }`, for the Desk's phishing check.
+- A **todo item** (`DeskSourceTodo`, the SDK's `SourceTodo`) has `kind: "todo"`, an `id` stable across readings, a `title`, and optionally `url`, `note`, `dueDate` (`YYYY-MM-DD`) and `createdAt`. A run that exits 0 is the source's complete list of open todos: Cortex removes a todo it no longer lists from Balance, so a source that cannot read every open todo exits non-zero.
 - Links must be `http:`, `https:` or `message:` (Apple Mail). Cortex drops entries that do not match and reports how many it dropped.
 
 Time first uses the additive [calendar availability source contract](docs/calendar-availability.md). Legacy event output remains valid for display and stays explicitly unqualified for free-gap recommendations.
@@ -333,6 +334,32 @@ It finds the authorization server through the MCP server's protected-resource me
 Commands that read Tana get an access token from `accessToken` in [`personal/src/tana-oauth.ts`](personal/src/tana-oauth.ts). It returns the cached access token while that has more than a minute left; the token and its expiry sit in the same Keychain item, never in a file. Otherwise it refreshes. The refresh token rotates, so the refresh and the store of the new tokens run under a lock directory at `$XDG_STATE_HOME/cortex-desk-adapters/tana-oauth.lock` (broken after 60 s), every request to Tana ends after 15 s, and the new tokens are stored before the call returns. A holder only removes the lock it created. When Tana refuses the refresh (`invalid_grant`) the command exits 1 with `Tana sign-in expired. Run desk-tana-login on this host.`
 
 The Keychain item is readable only from a process in the principal's logged-in session, so Cortex must run as a LaunchAgent (`~/Library/LaunchAgents`), not a LaunchDaemon. Without Keychain access the command fails with a message that names the Keychain.
+
+## Tana todos
+
+`desk-tana-todos --tag <tagId> [--workspace <workspaceId>]` is a source that prints every open `#todo` in Tana as a `todo` item. `--tag` is the id of the todo supertag (Tana shows it in the tag's settings; `list_tags` on the MCP server lists it); nodes with a tag that extends it count too. `--workspace` limits the search to one workspace; without it the MCP server searches its default workspace. It signs in with the stored `desk-tana-login` sign-in and asks the hosted MCP server for:
+
+- whether any node in the searched workspace carries the tag, so a wrong `--tag` or `--workspace` fails instead of printing an empty list that would clear Balance;
+- every node with the tag that is not done and not a template, in one `search_nodes` call of up to 1000 nodes. The server has no next page, so an answer of 1000 nodes fails the run as possibly incomplete;
+- the open todos that have a `Due date`, and for each of those its outline (`read_node` with raw dates), from which the due date is read as a local calendar date. A set due date it cannot read leaves the todo without one and is counted in a stderr line.
+
+The three searches run at once. The MCP client is in [`personal/src/tana-mcp.ts`](personal/src/tana-mcp.ts).
+
+A supertag definition, a node in the trash and a node with an empty title are not printed; the empty titles are counted in one stderr line. The `url` is `https://app.tana.inc/?nodeid=<id>`, the `note` the node's description (at most 4000 characters), the `title` at most 500 characters, and `createdAt` the node's creation time. When the sign-in is missing or expired, a request fails or times out (15 s), or an answer cannot be read, it prints nothing on stdout, writes one line to stderr and exits 1, so Cortex keeps the rows it has.
+
+```yaml
+mc:
+  desk:
+    sources:
+      - id: tana-todos
+        command: [/path/to/cortex-desk-adapters/personal/bin/desk-tana-todos.ts, --tag, <todo tag id>]
+        area: personal
+        group: From Tana
+        everySeconds: 900
+        timeoutSeconds: 60
+```
+
+Cortex needs `area` to keep the todos as Balance rows. A `complete` command that checks a todo off in Tana comes with `desk-tana-todo-check` (#78); until Cortex reads it, a row completed in Balance reopens while the todo is still open in Tana.
 
 ## Develop
 

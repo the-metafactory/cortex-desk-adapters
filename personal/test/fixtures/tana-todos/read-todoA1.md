@@ -1,0 +1,2 @@
+- Renew the passport  #todo <!-- progress-bar: 0/0 --> <!-- node-id: todoA1 -->
+  - **Due date**: [[date:2026-12-10]] <!-- node-id: f1 -->

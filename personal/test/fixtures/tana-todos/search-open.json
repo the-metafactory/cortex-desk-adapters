@@ -1,0 +1,124 @@
+[
+  {
+    "id": "todoA1",
+    "name": "Renew the passport",
+    "breadcrumb": [
+      "Projects"
+    ],
+    "tags": [
+      {
+        "id": "tagTodo",
+        "name": "todo"
+      }
+    ],
+    "tagIds": [
+      "tagTodo"
+    ],
+    "workspaceId": "ws1",
+    "docType": "content",
+    "created": "2026-03-24T06:05:18.283Z",
+    "inTrash": false
+  },
+  {
+    "id": "todoB2",
+    "name": "Read the  RFC\n draft",
+    "description": "  Section 4 first  ",
+    "breadcrumb": [],
+    "tags": [
+      {
+        "id": "tagRead",
+        "name": "toread"
+      }
+    ],
+    "tagIds": [
+      "tagRead"
+    ],
+    "workspaceId": "ws1",
+    "docType": "url",
+    "created": "2026-11-02T08:00:00.000Z",
+    "inTrash": false
+  },
+  {
+    "id": "todoC3",
+    "name": "Book the dentist",
+    "breadcrumb": [],
+    "tags": [
+      {
+        "id": "tagTodo",
+        "name": "todo"
+      }
+    ],
+    "tagIds": [
+      "tagTodo"
+    ],
+    "workspaceId": "ws1",
+    "docType": "content",
+    "created": "2026-12-01T10:00:00.000Z",
+    "inTrash": false
+  },
+  {
+    "id": "tagRead",
+    "name": "toread",
+    "breadcrumb": [],
+    "tags": [],
+    "tagIds": [],
+    "workspaceId": "ws1",
+    "docType": "tagDef",
+    "created": "2025-01-01T00:00:00.000Z",
+    "inTrash": false
+  },
+  {
+    "id": "todoD4",
+    "name": "   ",
+    "breadcrumb": [],
+    "tags": [
+      {
+        "id": "tagTodo",
+        "name": "todo"
+      }
+    ],
+    "tagIds": [
+      "tagTodo"
+    ],
+    "workspaceId": "ws1",
+    "docType": "content",
+    "created": "2026-12-02T10:00:00.000Z",
+    "inTrash": false
+  },
+  {
+    "id": "todoE5",
+    "name": "",
+    "breadcrumb": [],
+    "tags": [
+      {
+        "id": "tagTodo",
+        "name": "todo"
+      }
+    ],
+    "tagIds": [
+      "tagTodo"
+    ],
+    "workspaceId": "ws1",
+    "docType": "content",
+    "created": "2026-12-02T11:00:00.000Z",
+    "inTrash": false
+  },
+  {
+    "id": "todoF6",
+    "name": "Trashed task",
+    "breadcrumb": [],
+    "tags": [
+      {
+        "id": "tagTodo",
+        "name": "todo"
+      }
+    ],
+    "tagIds": [
+      "tagTodo"
+    ],
+    "workspaceId": "ws1",
+    "docType": "content",
+    "created": "2026-12-02T12:00:00.000Z",
+    "inTrash": true
+  }
+]
