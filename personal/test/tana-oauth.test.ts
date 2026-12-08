@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   accessToken,
   KEYCHAIN_SERVICE,
+  EXPIRY_MARGIN_MS,
   LOCK_STALE_MS,
   LOGIN_TIMEOUT_MS,
   lockPath,
@@ -137,7 +138,7 @@ it("signs in: discovers the server, registers, sends S256 PKCE and a random stat
   expect(verifier.length).toBeGreaterThanOrEqual(43);
   expect(q.get("code_challenge")).toBe(b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
 
-  expect(JSON.parse(run.mem.state.value!)).toEqual({ clientId: "client-1", tokenEndpoint: ASMETA.token_endpoint, resource: TANA_MCP_URL, refreshToken: "rt-1" });
+  expect(JSON.parse(run.mem.state.value!)).toMatchObject({ clientId: "client-1", tokenEndpoint: ASMETA.token_endpoint, resource: TANA_MCP_URL, refreshToken: "rt-1", accessToken: "at-1" });
 });
 
 it("uses a new state and verifier for every login", async () => {
@@ -234,7 +235,7 @@ function rotatingServer(delayMs = 0) {
     if (form.get("refresh_token") !== server.current) return Response.json({ error: "invalid_grant" }, { status: 400 });
     server.n++;
     server.current = `rt-${server.n}`;
-    return Response.json({ access_token: `at-${server.n}`, refresh_token: server.current, token_type: "Bearer" });
+    return Response.json({ access_token: `at-${server.n}`, refresh_token: server.current, token_type: "Bearer", expires_in: 3600 });
   };
   return { fetch, server };
 }
@@ -248,18 +249,34 @@ const tokenDeps = (fetch: Fetch, store: SecretStore, extra: Partial<Parameters<t
   ...extra,
 });
 
-it("refreshes, stores the rotated refresh token before returning, and returns the access token", async () => {
-  const { fetch } = rotatingServer();
+it("refreshes, stores the rotated refresh token and the access token in the Keychain item before returning, and returns it", async () => {
+  const { fetch, server } = rotatingServer();
   const mem = memoryStore(stored());
-  const store = mem.store;
-  const token = await accessToken(tokenDeps(fetch, store));
-  const storedAtReturn = mem.state.value;
-  expect(token).toBe("at-1");
-  expect(JSON.parse(storedAtReturn!).refreshToken).toBe("rt-1");
-  expect(JSON.parse(storedAtReturn!).clientId).toBe("client-1");
-  expect(await accessToken(tokenDeps(fetch, store))).toBe("at-2");
-  expect(JSON.parse(mem.state.value!).refreshToken).toBe("rt-2");
+  let now = 1_000_000;
+  const deps = tokenDeps(fetch, mem.store, { now: () => now });
+  expect(await accessToken(deps)).toBe("at-1");
+  expect(server.refreshes).toBe(1);
+  expect(JSON.parse(mem.state.value!)).toMatchObject({ clientId: "client-1", refreshToken: "rt-1", accessToken: "at-1", accessExpiresAt: now + 3_600_000 });
   expect(existsSync(join(dir, "state", "tana-oauth.lock"))).toBe(false);
+});
+
+it("returns the cached access token on a second call, and refreshes once a minute before it expires", async () => {
+  const { fetch, server } = rotatingServer();
+  const mem = memoryStore(stored());
+  let now = 1_000_000;
+  const deps = tokenDeps(fetch, mem.store, { now: () => now });
+  expect(await accessToken(deps)).toBe("at-1");
+  expect(await accessToken(deps)).toBe("at-1");
+  expect(server.refreshes).toBe(1);
+  now += 3_600_000 - EXPIRY_MARGIN_MS - 1;
+  expect(await accessToken(deps)).toBe("at-1");
+  expect(server.refreshes).toBe(1);
+  now += 1;
+  expect(await accessToken(deps)).toBe("at-2");
+  expect(server.refreshes).toBe(2);
+  expect(JSON.parse(mem.state.value!)).toMatchObject({ refreshToken: "rt-2", accessToken: "at-2", accessExpiresAt: now + 3_600_000 });
+  expect(await accessToken(deps)).toBe("at-2");
+  expect(server.refreshes).toBe(2);
 });
 
 it("keeps the old refresh token when the server does not rotate it", async () => {
@@ -267,14 +284,24 @@ it("keeps the old refresh token when the server does not rotate it", async () =>
   const mem = memoryStore(stored("rt-keep"));
   expect(await accessToken(tokenDeps(fetch, mem.store))).toBe("at-x");
   expect(JSON.parse(mem.state.value!).refreshToken).toBe("rt-keep");
+  expect(JSON.parse(mem.state.value!).accessToken).toBeUndefined();
 });
 
-it("runs one refresh at a time when two commands ask at the same moment, and both get a valid token", async () => {
+it("does not cache an access token the server gives no lifetime for", async () => {
+  let refreshes = 0;
+  const fetch: Fetch = async () => Response.json({ access_token: `at-${++refreshes}`, token_type: "Bearer" });
+  const mem = memoryStore(stored());
+  expect(await accessToken(tokenDeps(fetch, mem.store))).toBe("at-1");
+  expect(await accessToken(tokenDeps(fetch, mem.store))).toBe("at-2");
+});
+
+it("runs one refresh when two commands ask at the same moment, and both get a valid token", async () => {
   const { fetch, server } = rotatingServer(30);
   const mem = memoryStore(stored());
   const tokens = await Promise.all([accessToken(tokenDeps(fetch, mem.store)), accessToken(tokenDeps(fetch, mem.store))]);
   expect(server.maxInflight).toBe(1);
-  expect(tokens.sort()).toEqual(["at-1", "at-2"]);
+  expect(server.refreshes).toBe(1);
+  expect(tokens).toEqual(["at-1", "at-1"]);
   expect(JSON.parse(mem.state.value!).refreshToken).toBe(server.current);
 });
 

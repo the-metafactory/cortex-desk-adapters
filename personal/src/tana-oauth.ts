@@ -16,6 +16,8 @@ export const NOT_SIGNED_IN = "Not signed in to Tana. Run desk-tana-login on this
 export const SIGNED_IN = "Signed in to Tana.";
 export const LOGIN_TIMEOUT_MS = 5 * 60_000;
 export const LOCK_STALE_MS = 60_000;
+/** A cached access token is used until this long before it expires. */
+export const EXPIRY_MARGIN_MS = 60_000;
 const LOCK_POLL_MS = 50;
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -37,7 +39,21 @@ export interface StoredSignIn {
   tokenEndpoint: string;
   resource: string;
   refreshToken: string;
+  /** The last access token and when it expires (epoch ms); absent when the server gave no lifetime. */
+  accessToken?: string;
+  accessExpiresAt?: number;
 }
+
+/** The stored sign-in after a token answer: the new access token cached when the answer gives its lifetime. */
+function withAnswer(base: StoredSignIn, body: Record<string, unknown>, token: string, now: number): StoredSignIn {
+  const { accessToken: _a, accessExpiresAt: _e, ...rest } = base;
+  const refreshToken = str(body.refresh_token) ?? base.refreshToken;
+  const lifetime = typeof body.expires_in === "number" && body.expires_in > 0 ? body.expires_in : undefined;
+  return lifetime ? { ...rest, refreshToken, accessToken: token, accessExpiresAt: now + lifetime * 1000 } : { ...rest, refreshToken };
+}
+
+const cached = (signIn: StoredSignIn, now: number): string | undefined =>
+  signIn.accessToken && signIn.accessExpiresAt !== undefined && now < signIn.accessExpiresAt - EXPIRY_MARGIN_MS ? signIn.accessToken : undefined;
 
 export const lockPath = (env: Env): string =>
   join(env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "cortex-desk-adapters", "tana-oauth.lock");
@@ -225,7 +241,9 @@ export async function login(deps: LoginDeps): Promise<string> {
     if (!res.ok) throw new Refusal(`Tana refused the sign-in code (HTTP ${res.status}${str(res.body.error) ? `, ${res.body.error}` : ""}); nothing was stored.`);
     const refreshToken = str(res.body.refresh_token);
     if (!refreshToken) throw new Refusal("Tana sent no refresh token; nothing was stored.");
-    const signIn: StoredSignIn = { clientId, tokenEndpoint: server.tokenEndpoint, resource: server.resource, refreshToken };
+    const base: StoredSignIn = { clientId, tokenEndpoint: server.tokenEndpoint, resource: server.resource, refreshToken };
+    const token = str(res.body.access_token);
+    const signIn = token ? withAnswer(base, res.body, token, deps.now()) : base;
     await keychain(() => deps.store.set(JSON.stringify(signIn)));
     return SIGNED_IN;
   } finally {
@@ -248,7 +266,9 @@ function readSignIn(text: string | null): StoredSignIn {
   const resource = str(body.resource);
   const refreshToken = str(body.refreshToken);
   if (!clientId || !tokenEndpoint || !resource || !refreshToken) throw new Refusal(`The stored Tana sign-in is unreadable. Run desk-tana-login on this host.`);
-  return { clientId, tokenEndpoint, resource, refreshToken };
+  const accessToken = str(body.accessToken);
+  const accessExpiresAt = typeof body.accessExpiresAt === "number" ? body.accessExpiresAt : undefined;
+  return { clientId, tokenEndpoint, resource, refreshToken, ...(accessToken && accessExpiresAt !== undefined ? { accessToken, accessExpiresAt } : {}) };
 }
 
 export interface TokenDeps {
@@ -280,10 +300,17 @@ async function withLock<T>(deps: TokenDeps, work: () => Promise<T>): Promise<T> 
   }
 }
 
-/** A fresh access token for Tana's MCP server. Refreshes under the lock and stores the rotated refresh token before returning. */
+/**
+ * An access token for Tana's MCP server: the cached one while it has more than a minute left, else a refresh under
+ * the lock that stores the rotated refresh token and the new access token before returning.
+ */
 export async function accessToken(deps: TokenDeps): Promise<string> {
+  const hit = cached(readSignIn(await keychain(() => deps.store.get())), deps.now());
+  if (hit) return hit;
   return withLock(deps, async () => {
     const signIn = readSignIn(await keychain(() => deps.store.get()));
+    const again = cached(signIn, deps.now());
+    if (again) return again;
     const res = await postForm(deps.fetch, signIn.tokenEndpoint, {
       grant_type: "refresh_token",
       refresh_token: signIn.refreshToken,
@@ -294,8 +321,7 @@ export async function accessToken(deps: TokenDeps): Promise<string> {
     if (!res.ok) throw new Refusal(`Tana refused the token refresh with HTTP ${res.status}.`);
     const token = str(res.body.access_token);
     if (!token) throw new Refusal("Tana's token refresh answer carried no access token.");
-    const refreshToken = str(res.body.refresh_token) ?? signIn.refreshToken;
-    await keychain(() => deps.store.set(JSON.stringify({ ...signIn, refreshToken })));
+    await keychain(() => deps.store.set(JSON.stringify(withAnswer(signIn, res.body, token, deps.now()))));
     return token;
   });
 }
