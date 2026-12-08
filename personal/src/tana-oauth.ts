@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { mkdir, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { isRecord } from "../../src/guards";
 import { Refusal } from "../../src/writers";
 
@@ -13,9 +13,12 @@ export const KEYCHAIN_SERVICE = "cortex-desk-adapters.tana";
 export const KEYCHAIN_NAME = "oauth";
 export const SIGN_IN_EXPIRED = "Tana sign-in expired. Run desk-tana-login on this host.";
 export const NOT_SIGNED_IN = "Not signed in to Tana. Run desk-tana-login on this host.";
+export const SIGN_IN_UNREADABLE = "The stored Tana sign-in is unreadable. Run desk-tana-login on this host.";
 export const SIGNED_IN = "Signed in to Tana.";
 export const LOGIN_TIMEOUT_MS = 5 * 60_000;
 export const LOCK_STALE_MS = 60_000;
+/** Every request to Tana ends by this deadline, well before a held lock counts as stale. */
+export const FETCH_TIMEOUT_MS = 15_000;
 /** A cached access token is used until this long before it expires. */
 export const EXPIRY_MARGIN_MS = 60_000;
 const LOCK_POLL_MS = 50;
@@ -73,16 +76,35 @@ async function keychain<T>(op: () => Promise<T>): Promise<T> {
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
 
-async function getJson(fetcher: Fetch, url: string, what: string): Promise<Record<string, unknown>> {
-  let response: Response;
+/** Runs one request, its body read included, under a deadline: the signal aborts it, and the race ends a fetch that ignores the signal. */
+async function withDeadline<T>(timeoutMs: number, what: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Refusal(`Tana did not answer the ${what} within ${timeoutMs / 1000} s.`));
+    }, timeoutMs);
+  });
   try {
-    response = await fetcher(url, { headers: { Accept: "application/json" } });
-  } catch (error) {
-    throw new Refusal(`Tana could not be reached for ${what} (${(error as Error).message}).`);
+    return await Promise.race([run(controller.signal), deadline]);
+  } finally {
+    clearTimeout(timer);
   }
-  const body: unknown = response.ok ? await response.json().catch(() => undefined) : undefined;
-  if (!isRecord(body)) throw new Refusal(`Tana's ${what} could not be read (HTTP ${response.status}).`);
-  return body;
+}
+
+async function getJson(fetcher: Fetch, url: string, what: string, timeoutMs: number): Promise<Record<string, unknown>> {
+  return withDeadline(timeoutMs, `request for its ${what}`, async (signal) => {
+    let response: Response;
+    try {
+      response = await fetcher(url, { headers: { Accept: "application/json" }, signal });
+    } catch (error) {
+      throw new Refusal(`Tana could not be reached for ${what} (${(error as Error).message}).`);
+    }
+    const body: unknown = response.ok ? await response.json().catch(() => undefined) : undefined;
+    if (!isRecord(body)) throw new Refusal(`Tana's ${what} could not be read (HTTP ${response.status}).`);
+    return body;
+  });
 }
 
 /** RFC 8414 / RFC 9728 well-known URL: the well-known segment goes between the origin and the path. */
@@ -106,11 +128,11 @@ export interface AuthServer {
 }
 
 /** Finds the authorization server through the MCP server's protected-resource metadata and checks what login needs. */
-export async function discover(fetcher: Fetch, mcpUrl = TANA_MCP_URL): Promise<AuthServer> {
-  const prm = await getJson(fetcher, wellKnown(mcpUrl, "oauth-protected-resource"), "protected-resource metadata");
+export async function discover(fetcher: Fetch, mcpUrl = TANA_MCP_URL, timeoutMs = FETCH_TIMEOUT_MS): Promise<AuthServer> {
+  const prm = await getJson(fetcher, wellKnown(mcpUrl, "oauth-protected-resource"), "protected-resource metadata", timeoutMs);
   const issuer = Array.isArray(prm.authorization_servers) ? str(prm.authorization_servers[0]) : undefined;
   if (!issuer) throw new Refusal("Tana's MCP server names no authorization server.");
-  const meta = await getJson(fetcher, wellKnown(issuer, "oauth-authorization-server"), "authorization server metadata");
+  const meta = await getJson(fetcher, wellKnown(issuer, "oauth-authorization-server"), "authorization server metadata", timeoutMs);
   if (meta.issuer !== issuer) throw new Refusal("Tana's authorization server metadata names a different issuer.");
   const methods = Array.isArray(meta.code_challenge_methods_supported) ? meta.code_challenge_methods_supported : [];
   if (!methods.includes("S256")) throw new Refusal("Tana's authorization server does not offer S256 PKCE.");
@@ -126,42 +148,53 @@ export async function discover(fetcher: Fetch, mcpUrl = TANA_MCP_URL): Promise<A
 const b64url = (bytes: ArrayBuffer | Uint8Array): string => Buffer.from(bytes as ArrayBuffer).toString("base64url");
 const randomText = (): string => b64url(crypto.getRandomValues(new Uint8Array(32)));
 
-async function register(fetcher: Fetch, endpoint: string, redirectUri: string): Promise<string> {
-  let response: Response;
-  try {
-    response = await fetcher(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({
-        client_name: "cortex-desk-adapters",
-        redirect_uris: [redirectUri],
-        grant_types: ["authorization_code", "refresh_token"],
-        response_types: ["code"],
-        token_endpoint_auth_method: "none",
-      }),
-    });
-  } catch (error) {
-    throw new Refusal(`Tana could not be reached to register this client (${(error as Error).message}).`);
-  }
-  const body: unknown = await response.json().catch(() => undefined);
-  const clientId = response.ok && isRecord(body) ? str(body.client_id) : undefined;
-  if (!clientId) throw new Refusal(`Tana refused to register this client (HTTP ${response.status}).`);
-  return clientId;
+async function register(fetcher: Fetch, endpoint: string, redirectUri: string, timeoutMs: number): Promise<string> {
+  return withDeadline(timeoutMs, "client registration", async (signal) => {
+    let response: Response;
+    try {
+      response = await fetcher(endpoint, {
+        signal,
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          client_name: "cortex-desk-adapters",
+          redirect_uris: [redirectUri],
+          grant_types: ["authorization_code", "refresh_token"],
+          response_types: ["code"],
+          token_endpoint_auth_method: "none",
+        }),
+      });
+    } catch (error) {
+      throw new Refusal(`Tana could not be reached to register this client (${(error as Error).message}).`);
+    }
+    const body: unknown = await response.json().catch(() => undefined);
+    const clientId = response.ok && isRecord(body) ? str(body.client_id) : undefined;
+    if (!clientId) throw new Refusal(`Tana refused to register this client (HTTP ${response.status}).`);
+    return clientId;
+  });
 }
 
-async function postForm(fetcher: Fetch, url: string, form: Record<string, string>): Promise<{ status: number; ok: boolean; body: Record<string, unknown> }> {
-  let response: Response;
-  try {
-    response = await fetcher(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-      body: new URLSearchParams(form).toString(),
-    });
-  } catch (error) {
-    throw new Refusal(`Tana could not be reached (${(error as Error).message}).`);
-  }
-  const body: unknown = await response.json().catch(() => undefined);
-  return { status: response.status, ok: response.ok, body: isRecord(body) ? body : {} };
+async function postForm(
+  fetcher: Fetch,
+  url: string,
+  form: Record<string, string>,
+  timeoutMs: number,
+): Promise<{ status: number; ok: boolean; body: Record<string, unknown> }> {
+  return withDeadline(timeoutMs, "token request", async (signal) => {
+    let response: Response;
+    try {
+      response = await fetcher(url, {
+        signal,
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+        body: new URLSearchParams(form).toString(),
+      });
+    } catch (error) {
+      throw new Refusal(`Tana could not be reached (${(error as Error).message}).`);
+    }
+    const body: unknown = await response.json().catch(() => undefined);
+    return { status: response.status, ok: response.ok, body: isRecord(body) ? body : {} };
+  });
 }
 
 export interface LoginDeps {
@@ -172,6 +205,8 @@ export interface LoginDeps {
   /** Starts the loopback listener; the real one binds 127.0.0.1 on a port the system picks. */
   serve: (handler: (req: Request) => Response | Promise<Response>) => { port: number; stop: () => void };
   timeoutMs?: number;
+  /** The deadline for each request to Tana; FETCH_TIMEOUT_MS by default. */
+  fetchTimeoutMs?: number;
   mcpUrl?: string;
 }
 
@@ -180,7 +215,8 @@ const page = (status: number, text: string) => new Response(`${text}\n`, { statu
 /** One sign-in: register, send the principal to the browser, take the code on the loopback callback, store the refresh token. */
 export async function login(deps: LoginDeps): Promise<string> {
   const timeoutMs = deps.timeoutMs ?? LOGIN_TIMEOUT_MS;
-  const server = await discover(deps.fetch, deps.mcpUrl);
+  const fetchTimeoutMs = deps.fetchTimeoutMs ?? FETCH_TIMEOUT_MS;
+  const server = await discover(deps.fetch, deps.mcpUrl, fetchTimeoutMs);
   let expected: { state: string; startedAt: number } | undefined;
   let settle: (outcome: { code: string } | { error: string }) => void = () => {};
   const outcome = new Promise<{ code: string } | { error: string }>((resolve) => (settle = resolve));
@@ -207,7 +243,7 @@ export async function login(deps: LoginDeps): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const redirectUri = `http://127.0.0.1:${listener.port}/callback`;
-    const clientId = await register(deps.fetch, server.registrationEndpoint, redirectUri);
+    const clientId = await register(deps.fetch, server.registrationEndpoint, redirectUri, fetchTimeoutMs);
     const verifier = randomText();
     const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
     const state = randomText();
@@ -237,7 +273,7 @@ export async function login(deps: LoginDeps): Promise<string> {
       client_id: clientId,
       code_verifier: verifier,
       resource: server.resource,
-    });
+    }, fetchTimeoutMs);
     if (!res.ok) throw new Refusal(`Tana refused the sign-in code (HTTP ${res.status}${str(res.body.error) ? `, ${res.body.error}` : ""}); nothing was stored.`);
     const refreshToken = str(res.body.refresh_token);
     if (!refreshToken) throw new Refusal("Tana sent no refresh token; nothing was stored.");
@@ -260,12 +296,12 @@ function readSignIn(text: string | null): StoredSignIn {
   } catch {
     body = undefined;
   }
-  if (!isRecord(body)) throw new Refusal(`The stored Tana sign-in is unreadable. Run desk-tana-login on this host.`);
+  if (!isRecord(body)) throw new Refusal(SIGN_IN_UNREADABLE);
   const clientId = str(body.clientId);
   const tokenEndpoint = str(body.tokenEndpoint);
   const resource = str(body.resource);
   const refreshToken = str(body.refreshToken);
-  if (!clientId || !tokenEndpoint || !resource || !refreshToken) throw new Refusal(`The stored Tana sign-in is unreadable. Run desk-tana-login on this host.`);
+  if (!clientId || !tokenEndpoint || !resource || !refreshToken) throw new Refusal(SIGN_IN_UNREADABLE);
   const accessToken = str(body.accessToken);
   const accessExpiresAt = typeof body.accessExpiresAt === "number" ? body.accessExpiresAt : undefined;
   return { clientId, tokenEndpoint, resource, refreshToken, ...(accessToken && accessExpiresAt !== undefined ? { accessToken, accessExpiresAt } : {}) };
@@ -277,14 +313,27 @@ export interface TokenDeps {
   now: () => number;
   lockDir: string;
   sleep: (ms: number) => Promise<unknown>;
+  /** The deadline for the refresh request; FETCH_TIMEOUT_MS by default. */
+  fetchTimeoutMs?: number;
 }
 
-/** A directory made atomically; one older than LOCK_STALE_MS belongs to a process that died and is broken. */
+/**
+ * A directory made atomically; one older than LOCK_STALE_MS belongs to a process that died and is broken. The owner
+ * file holds a token of this holder, so a holder whose lock was broken does not remove the next holder's lock.
+ */
 async function withLock<T>(deps: TokenDeps, work: () => Promise<T>): Promise<T> {
   await mkdir(dirname(deps.lockDir), { recursive: true, mode: 0o700 });
+  const owner = randomText();
+  const ownerFile = join(deps.lockDir, "owner");
   for (;;) {
     try {
       await mkdir(deps.lockDir);
+      try {
+        await writeFile(ownerFile, owner, { mode: 0o600 });
+      } catch (error) {
+        await rm(deps.lockDir, { recursive: true, force: true });
+        throw error;
+      }
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
@@ -296,7 +345,8 @@ async function withLock<T>(deps: TokenDeps, work: () => Promise<T>): Promise<T> 
   try {
     return await work();
   } finally {
-    await rm(deps.lockDir, { recursive: true, force: true });
+    const holder = await readFile(ownerFile, "utf8").catch(() => undefined);
+    if (holder === owner) await rm(deps.lockDir, { recursive: true, force: true });
   }
 }
 
@@ -316,7 +366,7 @@ export async function accessToken(deps: TokenDeps): Promise<string> {
       refresh_token: signIn.refreshToken,
       client_id: signIn.clientId,
       resource: signIn.resource,
-    });
+    }, deps.fetchTimeoutMs ?? FETCH_TIMEOUT_MS);
     if (res.body.error === "invalid_grant") throw new Refusal(SIGN_IN_EXPIRED);
     if (!res.ok) throw new Refusal(`Tana refused the token refresh with HTTP ${res.status}.`);
     const token = str(res.body.access_token);

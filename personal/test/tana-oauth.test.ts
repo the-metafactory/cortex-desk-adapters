@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   accessToken,
   KEYCHAIN_SERVICE,
   EXPIRY_MARGIN_MS,
+  FETCH_TIMEOUT_MS,
   LOCK_STALE_MS,
   LOGIN_TIMEOUT_MS,
   lockPath,
@@ -77,7 +78,7 @@ function fakeTana(opts: { asMeta?: object; token?: (form: URLSearchParams) => Re
 }
 
 /** Starts a login with a captured callback handler; resolves the authorization URL once the browser would open. */
-function startLogin(extra: { fetch?: Fetch; store?: SecretStore; now?: () => number; timeoutMs?: number } = {}) {
+function startLogin(extra: { fetch?: Fetch; store?: SecretStore; now?: () => number; timeoutMs?: number; fetchTimeoutMs?: number } = {}) {
   const tana = fakeTana();
   const mem = memoryStore();
   let handler: ((req: Request) => Response | Promise<Response>) | undefined;
@@ -89,6 +90,7 @@ function startLogin(extra: { fetch?: Fetch; store?: SecretStore; now?: () => num
     store: extra.store ?? mem.store,
     now: extra.now ?? Date.now,
     timeoutMs: extra.timeoutMs,
+    fetchTimeoutMs: extra.fetchTimeoutMs,
     openBrowser: (url) => opened(new URL(url)),
     serve: (h) => {
       handler = h;
@@ -380,4 +382,66 @@ it("a command whose refresh is refused exits non-zero with the sign-in line on s
   expect(run.exitCode).toBe(1);
   expect(run.stdout.toString()).toBe("");
   expect(run.stderr.toString().trim().split("\n")).toEqual([SIGN_IN_EXPIRED]);
+});
+
+/** A Tana that never answers and ignores the abort signal, so only the caller's own deadline can end the wait. */
+const hangs: Fetch = () => new Promise<Response>(() => {});
+
+it("gives every request a deadline well under the lock's stale age", () => {
+  expect(FETCH_TIMEOUT_MS).toBeLessThanOrEqual(LOCK_STALE_MS / 2);
+});
+
+it("passes an abort signal to every request", async () => {
+  const signals: (AbortSignal | null | undefined)[] = [];
+  const tana = fakeTana();
+  const fetch: Fetch = (url, init) => {
+    signals.push(init?.signal);
+    return tana.fetch(url, init);
+  };
+  const run = startLogin({ fetch });
+  const url = await run.authUrl;
+  await run.callback(`code=c&state=${url.searchParams.get("state")}`);
+  await run.done;
+  await accessToken(tokenDeps(rotatingServer().fetch, memoryStore(stored()).store, { fetch: (u, i) => (signals.push(i?.signal), rotatingServer().fetch(u, i)) }));
+  expect(signals).toHaveLength(5);
+  for (const s of signals) expect(s).toBeInstanceOf(AbortSignal);
+});
+
+it("gives up on a refresh Tana does not answer in time, as a transport failure, stores nothing and frees the lock", async () => {
+  const mem = memoryStore(stored());
+  const err = await accessToken(tokenDeps(hangs, mem.store, { fetchTimeoutMs: 20 })).catch((e: Error) => e);
+  expect((err as Error).message).toContain("did not answer");
+  expect((err as Error).message).not.toContain("expired");
+  expect(mem.state.sets).toBe(0);
+  expect(existsSync(join(dir, "state", "tana-oauth.lock"))).toBe(false);
+});
+
+it("gives up on a login whose discovery Tana does not answer in time, before opening the browser", async () => {
+  let opened = false;
+  const done = login({ fetch: hangs, store: memoryStore().store, now: Date.now, fetchTimeoutMs: 20, openBrowser: () => (opened = true), serve: () => ({ port: 1, stop: () => {} }) });
+  await expect(done).rejects.toThrow("did not answer");
+  expect(opened).toBe(false);
+});
+
+it("gives up on a code exchange Tana does not answer in time, and stores nothing", async () => {
+  const tana = fakeTana();
+  const fetch: Fetch = (url, init) => (url === ASMETA.token_endpoint ? hangs(url, init) : tana.fetch(url, init));
+  const run = startLogin({ fetch, fetchTimeoutMs: 20 });
+  const url = await run.authUrl;
+  await run.callback(`code=c&state=${url.searchParams.get("state")}`);
+  await expect(run.done).rejects.toThrow("did not answer");
+  expect(run.mem.state.sets).toBe(0);
+});
+
+it("leaves alone a lock another process took after breaking this one", async () => {
+  const lock = join(dir, "state", "tana-oauth.lock");
+  const server = rotatingServer();
+  const fetch: Fetch = async (url, init) => {
+    rmSync(lock, { recursive: true, force: true });
+    mkdirSync(lock);
+    writeFileSync(join(lock, "owner"), "someone-else");
+    return server.fetch(url, init);
+  };
+  expect(await accessToken(tokenDeps(fetch, memoryStore(stored()).store))).toBe("at-1");
+  expect(readFileSync(join(lock, "owner"), "utf8")).toBe("someone-else");
 });
