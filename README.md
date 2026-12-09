@@ -17,7 +17,7 @@ Both wrap CLIs from a personal toolkit. They are examples of the contract as muc
 
 ## Two packages
 
-The root package, `cortex-desk-adapters`, holds the portable commands: `desk-ics`, `desk-imap`, `desk-ntfy`, `desk-mail-move`, `desk-mail-trash`, `desk-mail-draft`, `desk-mail-report`, `desk-mail-invite`, `desk-mail-send`, `desk-mail-dmarc`, `desk-parse`, `desk-claude-json` and `desk-calendar-create`, with the `mac/` binaries. The Bun workspace package in [`personal/`](personal), `cortex-desk-adapters-personal`, holds the commands that wrap the personal toolkit: `desk-calendar`, `desk-mail`, `desk-task`, `desk-task-close`, `desk-goal`, `desk-note-tana`, `desk-tana-login`, `desk-tana-todos`, `desk-exchange-decline`, `desk-classify-mail` and `desk-codex-json`, with `personal-actions/` and `flows/`.
+The root package, `cortex-desk-adapters`, holds the portable commands: `desk-ics`, `desk-imap`, `desk-ntfy`, `desk-mail-move`, `desk-mail-trash`, `desk-mail-draft`, `desk-mail-report`, `desk-mail-invite`, `desk-mail-send`, `desk-mail-dmarc`, `desk-parse`, `desk-claude-json` and `desk-calendar-create`, with the `mac/` binaries. The Bun workspace package in [`personal/`](personal), `cortex-desk-adapters-personal`, holds the commands that wrap the personal toolkit: `desk-calendar`, `desk-mail`, `desk-task`, `desk-task-close`, `desk-goal`, `desk-note-tana`, `desk-tana-login`, `desk-tana-todos`, `desk-tana-todo-check`, `desk-exchange-decline`, `desk-classify-mail` and `desk-codex-json`, with `personal-actions/` and `flows/`.
 
 The old paths `bin/<personal command>.ts` still run those commands. They are one-line re-exports into `personal/bin/` and stay for one release; point your stack config at `personal/bin/` meanwhile. `bun scripts/check-portable.ts` (also run by `bun test`) fails when a module reachable from a root `bin` entry imports from `personal/`.
 
@@ -359,7 +359,17 @@ mc:
         timeoutSeconds: 60
 ```
 
-Cortex needs `area` to keep the todos as Balance rows. A `complete` command that checks a todo off in Tana comes with `desk-tana-todo-check` (#78); until Cortex reads it, a row completed in Balance reopens while the todo is still open in Tana.
+Cortex needs `area` to keep the todos as Balance rows.
+
+`desk-tana-todo-check` is the source's `complete` command: when a Tana row is done in Balance, Cortex runs it with `{ "action": "check", "source", "id", "requestId" }` on stdin (`SourceCheckRequest` in the desk SDK). It reads the node (`read_node`, the node only) and, unless it is already done, marks it done with `edit_node` (`done: true`, the request id as Tana's idempotency key), which leaves an already done node's completion time alone. It exits 0 when the node is done. A request id it finished in the last 30 days is in its ledger at `$XDG_STATE_HOME/cortex-desk-adapters/tana-checks.json` (default `~/.local/state/...`), beside `desk-note-tana`'s, so Cortex's retry with the same request id exits 0 without asking Tana again. A node Tana no longer has exits 0 with one stderr line, as there is nothing left to check off. Another action, a missing `id` or input that is not JSON exits 1 with one stderr line before Tana is called; a missing or expired sign-in, a refused or failed request, or a timeout (15 s) exits 1 with one stderr line, and Cortex keeps the row done and runs the command again later. It never unchecks a node or writes any other field.
+
+```yaml
+      - id: tana-todos
+        command: [/path/to/cortex-desk-adapters/personal/bin/desk-tana-todos.ts, --tag, <todo tag id>]
+        complete: [/path/to/cortex-desk-adapters/personal/bin/desk-tana-todo-check.ts]
+```
+
+The `complete` entry needs Cortex with the source check (cortex#3879).
 
 ## Develop
 
