@@ -1,9 +1,12 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
-import type { DeskSourceTodo } from "../../src/cortex-contract";
+import { type DeskSourceTodo, SourceCheckRequestSchema } from "../../src/cortex-contract";
+import { readLedger, writeLedger } from "../../src/ledger";
 import { isRecord } from "../../src/guards";
 import { Refusal } from "../../src/writers";
 import { nodeUrl } from "./tana";
-import { clip, squash, type McpClient } from "./tana-mcp";
+import { clip, McpRefusal, squash, type McpClient } from "./tana-mcp";
 
 /**
  * desk-tana-todos: every open (unchecked) node tagged #todo, read through Tana's hosted MCP server, as Desk `todo` items.
@@ -139,4 +142,73 @@ export async function todosMain(argv: string[], client: McpClient, note: (line: 
   if (list.skipped) note(`Skipped ${list.skipped} open Tana todo${list.skipped === 1 ? "" : "s"} with an empty title.`);
   if (list.unreadDue) note(`Printed ${list.unreadDue} Tana todo${list.unreadDue === 1 ? "" : "s"} without a due date because Tana's due date could not be read.`);
   return JSON.stringify({ items: list.items });
+}
+
+/** Where desk-tana-todo-check remembers the request ids it finished, beside desk-note-tana's ledger. */
+export const checkLedgerPath = (env: Record<string, string | undefined>): string =>
+  join(env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "cortex-desk-adapters", "tana-checks.json");
+
+export interface CheckOptions {
+  ledgerPath: string;
+  now?: () => number;
+}
+
+/** Tana's idempotency keys are at most 128 characters; a longer request id goes without one and relies on the ledger. */
+const IDEMPOTENCY_MAX = 128;
+/** read_node marks a completed root node with this comment, also for legacy completions without a date. */
+const DONE_MARK = /<!--\s*done:/;
+const NOT_FOUND = /^\s*Node not found\b/i;
+
+/** The request Cortex writes on a source's complete command's stdin; anything else is refused before Tana is called. */
+export function readCheck(text: string): { id: string; requestId: string } {
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    throw new Refusal("The request is not valid JSON.");
+  }
+  if (isRecord(body) && body.action !== "check") throw new Refusal(`This command checks todos off; it does not handle the action ${JSON.stringify(body.action)}.`);
+  const parsed = SourceCheckRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    const fields = [...new Set(parsed.error.issues.map((i) => i.path.join(".") || "request"))].join(", ");
+    throw new Refusal(`The check request is not valid (${fields}).`);
+  }
+  if (!TANA_ID.test(parsed.data.id)) throw new Refusal(`"${clip(squash(parsed.data.id), 80)}" is not a Tana node id.`);
+  return { id: parsed.data.id, requestId: parsed.data.requestId };
+}
+
+const missing = (error: unknown): boolean => error instanceof McpRefusal && NOT_FOUND.test(error.reason);
+
+/**
+ * desk-tana-todo-check: checks one Tana node off, once per request id. A node already done is left as it is; a node
+ * that no longer exists is nothing left to do, so it succeeds with a note.
+ */
+export async function checkMain(text: string, client: McpClient, opts: CheckOptions, note: (line: string) => void): Promise<void> {
+  const { id, requestId } = readCheck(text);
+  const now = opts.now ?? Date.now;
+  if ((await readLedger(opts.ledgerPath, now()))[requestId]) return;
+  let outline: string;
+  try {
+    outline = await client.call("read_node", { nodeId: id, maxDepth: 0 }, "read of the todo");
+  } catch (error) {
+    if (!missing(error)) throw error;
+    note(`Tana has no node ${id} any more, so there is nothing to check off.`);
+    return;
+  }
+  if (!DONE_MARK.test(outline)) {
+    try {
+      await client.call("edit_node", { nodeId: id, done: true, ...(requestId.length <= IDEMPOTENCY_MAX ? { idempotencyKey: requestId } : {}) }, "check-off of the todo");
+    } catch (error) {
+      if (!missing(error)) throw error;
+      note(`Tana has no node ${id} any more, so there is nothing to check off.`);
+      return;
+    }
+  }
+  try {
+    const ledger = await readLedger(opts.ledgerPath, now());
+    ledger[requestId] = { id, at: now() };
+    await writeLedger(opts.ledgerPath, ledger);
+  } catch {
+    note(`Checked off ${id} in Tana, but could not record it, so a retry will ask Tana again.`);
+  }
 }

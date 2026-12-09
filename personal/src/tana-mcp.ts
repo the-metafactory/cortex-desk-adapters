@@ -12,6 +12,13 @@ export const clip = (s: string, max: number): string => (s.length > max ? `${s.s
 
 const oneLine = (s: string, max = 200): string => clip(squash(s), max);
 
+/** The server's own refusal of a request or tool call; reason is its message as it gave it. */
+export class McpRefusal extends Refusal {
+  constructor(message: string, readonly reason: string) {
+    super(message);
+  }
+}
+
 /** One tool call on Tana's MCP server; resolves the text the tool answered, rejects with a Refusal. */
 export interface McpClient {
   call(tool: string, args: Record<string, unknown>, what: string): Promise<string>;
@@ -77,7 +84,10 @@ export function mcpClient(deps: McpDeps): McpClient {
       if (!("id" in message)) return undefined;
       const body = rpcMessage(await response.text(), response.headers.get("content-type") ?? "");
       if (!isRecord(body)) throw new Refusal(`Tana's answer to the ${what} could not be read.`);
-      if (isRecord(body.error)) throw new Refusal(`Tana's MCP server refused the ${what}: ${oneLine(String(body.error.message ?? "no reason given"))}`);
+      if (isRecord(body.error)) {
+        const reason = String(body.error.message ?? "no reason given");
+        throw new McpRefusal(`Tana's MCP server refused the ${what}: ${oneLine(reason)}`, reason);
+      }
       return body.result;
     });
   };
@@ -98,7 +108,7 @@ export function mcpClient(deps: McpDeps): McpClient {
       const content = isRecord(result) && Array.isArray(result.content) ? result.content : undefined;
       const text = content?.find((c): c is { type: "text"; text: string } => isRecord(c) && c.type === "text" && typeof c.text === "string")?.text;
       if (text === undefined) throw new Refusal(`Tana's answer to the ${what} could not be read.`);
-      if (isRecord(result) && result.isError === true) throw new Refusal(`Tana's MCP server refused the ${what}: ${oneLine(text)}`);
+      if (isRecord(result) && result.isError === true) throw new McpRefusal(`Tana's MCP server refused the ${what}: ${oneLine(text)}`, text);
       return text;
     },
   };

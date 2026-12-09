@@ -28,13 +28,14 @@ export {
   MailMoveCommandResultSchema,
   MailReportCommandRequestSchema,
   MailRestoreCommandRequestSchema,
+  SourceCheckRequestSchema,
   SourceEventSchema,
   SourceMailSchema,
   SourceOutputSchema,
   SourceTodoSchema,
   WriterAnswer,
 } from "@the-metafactory/cortex/desk-sdk";
-export type { AskCard, AskFields, AskKind, ParserRequest, WriterRequest } from "@the-metafactory/cortex/desk-sdk";
+export type { AskCard, AskFields, AskKind, ParserRequest, SourceCheckRequest, WriterRequest } from "@the-metafactory/cortex/desk-sdk";
 
 export type DeskSourceEvent = SourceEvent;
 export type DeskSourceMail = SourceMail;
