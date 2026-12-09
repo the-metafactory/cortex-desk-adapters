@@ -79,6 +79,19 @@ it("refuses another action, a missing id or input that is not JSON with one stde
   }
 });
 
+it("names a missing action as a missing field, not as an action called undefined", async () => {
+  const tana = fakeTana({ n1: false });
+  const out = await run(request({ action: undefined }), tana.client);
+  expect(out).toEqual({ code: 1, stdout: "", stderr: "The check request is not valid (action).\n" });
+  expect(tana.calls).toHaveLength(0);
+});
+
+it("exits 0 with one stderr line when the node is gone between the read and the check-off", async () => {
+  const tana = fakeTana({ n1: false }, (t) => (t === "edit_node" ? new McpRefusal("Tana's MCP server refused the check-off of the todo: Node not found: n1", "Node not found: n1") : undefined));
+  const out = await run(request(), tana.client);
+  expect(out).toEqual({ code: 0, stdout: "", stderr: "Tana has no node n1 any more, so there is nothing to check off.\n" });
+});
+
 it("exits 1 with one stderr line when the server refuses or fails, and records nothing", async () => {
   for (const tool of ["read_node", "edit_node"]) {
     const tana = fakeTana({ n1: false }, (t) => (t === tool ? new Refusal(`Tana's MCP server answered the ${t} with HTTP 503.`) : undefined));

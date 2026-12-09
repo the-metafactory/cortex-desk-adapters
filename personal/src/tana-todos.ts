@@ -11,6 +11,7 @@ import { clip, McpRefusal, squash, type McpClient } from "./tana-mcp";
 /**
  * desk-tana-todos: every open (unchecked) node tagged #todo, read through Tana's hosted MCP server, as Desk `todo` items.
  * A successful run is the complete open list, so anything that keeps a run from seeing all of it fails the run.
+ * desk-tana-todo-check (checkMain below): the same source's complete command, which checks one of those todos off.
  */
 
 /** search_nodes returns at most this many nodes and offers no next page; a full answer may be cut short. */
@@ -167,7 +168,7 @@ export function readCheck(text: string): { id: string; requestId: string } {
   } catch {
     throw new Refusal("The request is not valid JSON.");
   }
-  if (isRecord(body) && body.action !== "check") throw new Refusal(`This command checks todos off; it does not handle the action ${JSON.stringify(body.action)}.`);
+  if (isRecord(body) && "action" in body && body.action !== "check") throw new Refusal(`This command checks todos off; it does not handle the action ${JSON.stringify(body.action)}.`);
   const parsed = SourceCheckRequestSchema.safeParse(body);
   if (!parsed.success) {
     const fields = [...new Set(parsed.error.issues.map((i) => i.path.join(".") || "request"))].join(", ");
@@ -187,22 +188,15 @@ export async function checkMain(text: string, client: McpClient, opts: CheckOpti
   const { id, requestId } = readCheck(text);
   const now = opts.now ?? Date.now;
   if ((await readLedger(opts.ledgerPath, now()))[requestId]) return;
-  let outline: string;
   try {
-    outline = await client.call("read_node", { nodeId: id, maxDepth: 0 }, "read of the todo");
+    const outline = await client.call("read_node", { nodeId: id, maxDepth: 0 }, "read of the todo");
+    if (!DONE_MARK.test(outline)) {
+      await client.call("edit_node", { nodeId: id, done: true, ...(requestId.length <= IDEMPOTENCY_MAX ? { idempotencyKey: requestId } : {}) }, "check-off of the todo");
+    }
   } catch (error) {
     if (!missing(error)) throw error;
     note(`Tana has no node ${id} any more, so there is nothing to check off.`);
     return;
-  }
-  if (!DONE_MARK.test(outline)) {
-    try {
-      await client.call("edit_node", { nodeId: id, done: true, ...(requestId.length <= IDEMPOTENCY_MAX ? { idempotencyKey: requestId } : {}) }, "check-off of the todo");
-    } catch (error) {
-      if (!missing(error)) throw error;
-      note(`Tana has no node ${id} any more, so there is nothing to check off.`);
-      return;
-    }
   }
   try {
     const ledger = await readLedger(opts.ledgerPath, now());
