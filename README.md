@@ -337,7 +337,7 @@ The Keychain item is readable only from a process in the principal's logged-in s
 
 ## Tana todos
 
-`desk-tana-todos --tag <tagId> [--workspace <workspaceId>]` is a source that prints every open `#todo` in Tana as a `todo` item. `--tag` is the id of the todo supertag (Tana shows it in the tag's settings; `list_tags` on the MCP server lists it); nodes with a tag that extends it count too. `--workspace` limits the search to one workspace; without it the MCP server searches its default workspace. It signs in with the stored `desk-tana-login` sign-in and asks the hosted MCP server for:
+`desk-tana-todos --tag <tagId> [--workspace <workspaceId>]` is a source that prints every open `#todo` in Tana as a `todo` item. Every complete reading declares `"capabilities": ["attention"]` and omits `events`, so the Desk skips this source when checking calendar coverage even when no todos are open. `--tag` is the id of the todo supertag (Tana shows it in the tag's settings; `list_tags` on the MCP server lists it); nodes with a tag that extends it count too. `--workspace` limits the search to one workspace; without it the MCP server searches its default workspace. It signs in with the stored `desk-tana-login` sign-in and asks the hosted MCP server for:
 
 - whether any node in the searched workspace carries the tag, so a wrong `--tag` or `--workspace` fails instead of printing an empty list that would clear Balance;
 - every node with the tag that is not done and not a template, in one `search_nodes` call of up to 1000 nodes. The server has no next page, so an answer of 1000 nodes fails the run as possibly incomplete;

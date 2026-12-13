@@ -129,7 +129,7 @@ export async function listTodos(client: McpClient, opts: TodoOptions): Promise<T
 
 const TANA_ID = /^[\w-]{1,64}$/;
 
-/** The command: parses its flags, lists the todos and returns the `{ items }` line; a skipped count goes to note. */
+/** The command: parses its flags, lists the todos and returns the attention-only source line; a skipped count goes to note. */
 export async function todosMain(argv: string[], client: McpClient, note: (line: string) => void, timeZone?: string): Promise<string> {
   let values: { tag?: string; workspace?: string };
   try {
@@ -142,7 +142,7 @@ export async function todosMain(argv: string[], client: McpClient, note: (line: 
   const list = await listTodos(client, { tag: values.tag, workspace: values.workspace, timeZone });
   if (list.skipped) note(`Skipped ${list.skipped} open Tana todo${list.skipped === 1 ? "" : "s"} with an empty title.`);
   if (list.unreadDue) note(`Printed ${list.unreadDue} Tana todo${list.unreadDue === 1 ? "" : "s"} without a due date because Tana's due date could not be read.`);
-  return JSON.stringify({ items: list.items });
+  return JSON.stringify({ capabilities: ["attention"], items: list.items });
 }
 
 /** Where desk-tana-todo-check remembers the request ids it finished, beside desk-note-tana's ledger. */

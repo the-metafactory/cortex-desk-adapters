@@ -41,6 +41,7 @@ it("prints every open todo from the recorded pages as SDK todo items and exits 0
   expect(out.code).toBe(0);
   const printed = JSON.parse(out.stdout);
   expect(printed).toEqual({
+    capabilities: ["attention"],
     items: [
       { kind: "todo", id: "todoA1", title: "Renew the passport", url: "https://app.tana.inc/?nodeid=todoA1", dueDate: "2026-12-10", createdAt: "2026-03-24T06:05:18.283Z" },
       { kind: "todo", id: "todoB2", title: "Read the RFC draft", url: "https://app.tana.inc/?nodeid=todoB2", note: "Section 4 first", createdAt: "2026-11-02T08:00:00.000Z" },
@@ -128,7 +129,9 @@ it("exits 1 instead of printing an empty list when no node in the searched works
 
 it("prints an empty list when the tag is in use but no todo is open", async () => {
   const out = await run(recordedClient({ open: () => "[]", due: () => "[]" }).client);
-  expect(out).toEqual({ code: 0, stdout: '{"items":[]}\n', stderr: "" });
+  expect(out.code).toBe(0);
+  expect(out.stderr).toBe("");
+  expect(JSON.parse(out.stdout)).toEqual({ capabilities: ["attention"], items: [] });
 });
 
 it("refuses to run without a usable --tag", async () => {

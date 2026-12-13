@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * desk-tana-todos: a Desk source that prints every open (unchecked) Tana node tagged #todo, or with a tag extending it,
- * as `{ "items": [{ "kind": "todo", ... }] }`, read through Tana's hosted MCP server with the desk-tana-login sign-in.
+ * as `{ "capabilities": ["attention"], "items": [{ "kind": "todo", ... }] }`, read through Tana's hosted MCP server with the desk-tana-login sign-in.
  * Exits 1 with one stderr line, printing nothing, when it cannot read the complete list.
  * Usage: desk-tana-todos --tag <tagId> [--workspace <workspaceId>]
  */
