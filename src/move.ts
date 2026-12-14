@@ -83,8 +83,8 @@ export function readTrashRequest(text: string): DeskMailMoveRequest {
 }
 
 /**
- * Parses `{ action: "move", account, messageId, target }`, `{ action: "restore", account, messageId, from }` or
- * `{ action: "locate", account, messageId }`. A legacy `{ action: "trash", … }` reads as a move to Trash.
+ * Parses `{ action: "move", account, messageId, target }`, `{ action: "restore", account, messageId, from }`,
+ * `{ action: "locate", account, messageId }` or `{ action: "history", account, messageId }`. A legacy `{ action: "trash", … }` reads as a move to Trash.
  */
 export function readMoveRequest(text: string): DeskMailMoveRequest | DeskMailRestoreRequest | DeskMailLocateRequest | DeskMailHistoryRequest {
   const body = parse(text);

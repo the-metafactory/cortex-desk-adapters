@@ -10,7 +10,7 @@ import { MAX_ORIGINAL, TOO_LARGE, type PhishingReportBox } from "./report";
 import { HEADER_FIELDS, headersOf, messageIds } from "./mail-headers";
 import { ReportRefusal, type Attachment, type ReportMailbox } from "./dmarc";
 import { bareMessageId, folderByUse, type Mailbox } from "./move";
-import type { HistoryBox } from "./history";
+import { namesMessage, type Envelope, type HistoryBox } from "./history";
 import { firstParagraph, textPart, toDeskMail, type StructureNode } from "./imap-mail";
 import { ARCHIVE_NAMES, newestSent, replyCandidate, sentFolders, sentText, toSentMail, withReplies, type ReplyCandidate, type SentEnvelope } from "./sent";
 import { isRecord } from "./guards";
@@ -41,17 +41,27 @@ export function imapMailbox(client: ImapFlow): Mailbox {
   };
 }
 
-/** The Mailbox plus what the history lookup reads: a message's sender and date, and the messages that answer a Message-ID. */
+const envelopeOfMessage = (m: { envelope?: { from?: { address?: string }[]; date?: Date } }): Envelope => {
+  const from = m.envelope?.from?.[0]?.address;
+  const at = m.envelope?.date;
+  return { ...(from ? { from } : {}), ...(at ? { at } : {}) };
+};
+
+/** The Mailbox plus what the history lookup reads: a message's envelope, and the messages that name a Message-ID in In-Reply-To or References. */
 export function imapHistoryBox(client: ImapFlow): HistoryBox {
   return {
     ...imapMailbox(client),
     envelopeOf: async (uid) => {
       const [m] = await client.fetchAll([uid], { envelope: true }, { uid: true });
-      const from = m?.envelope?.from?.[0]?.address;
-      const at = m?.envelope?.date;
-      return m ? { ...(from ? { from } : {}), ...(at ? { at } : {}) } : undefined;
+      return m ? envelopeOfMessage(m) : undefined;
     },
-    replyUids: async (messageId) => (await client.search({ or: [{ header: { "in-reply-to": messageId } }, { header: { references: messageId } }] }, { uid: true })) || [],
+    answersTo: async (messageId) => {
+      const found = await client.search({ or: [{ header: { "in-reply-to": messageId } }, { header: { references: messageId } }] }, { uid: true });
+      if (found === false) throw new Error("The reply search failed.");
+      if (found.length === 0) return [];
+      const messages = await client.fetchAll(found, { envelope: true, headers: ["in-reply-to", "references"] }, { uid: true });
+      return messages.filter((m) => namesMessage(m.headers?.toString("utf8"), messageId)).map(envelopeOfMessage);
+    },
   };
 }
 
@@ -135,9 +145,10 @@ async function withImapClient<T>(account: string, work: (client: ImapFlow) => Pr
 /** Connects to one account from the selected mail config, runs `work` on its mailbox, and always logs out. */
 export const withMailbox = <T>(account: string, work: (box: Mailbox) => Promise<T>, configPath?: string): Promise<T> => withImapClient(account, (client) => work(imapMailbox(client)), configPath);
 
-/** Connects to one account from the selected mail config, runs `work` on its read-only mailbox, and always logs out. */
+/** Connects to one account from the selected mail config, runs `work` on its history box, and always logs out. */
 export const withHistoryBox = <T>(account: string, work: (box: HistoryBox) => Promise<T>, configPath?: string): Promise<T> => withImapClient(account, (client) => work(imapHistoryBox(client)), configPath);
 
+/** Connects to one account from the selected mail config, runs `work` on its read-only mailbox, and always logs out. */
 export const withReadBox = <T>(account: string, work: (box: ReadBox) => Promise<T>, configPath?: string): Promise<T> => withImapClient(account, (client) => work(imapReadBox(client)), configPath);
 
 export interface MailboxOptions {

@@ -1,22 +1,38 @@
 import type { DeskWriteResult } from "./contract";
 import { exactUids, pickFolder, type DeskMailHistoryRequest, type Mailbox } from "./move";
+import { messageIds } from "./mail-headers";
 import { sentFolders } from "./sent";
 
-/** What the history lookup reads beyond a Mailbox: a message's sender and date, and the messages that answer a Message-ID. */
-export interface HistoryBox extends Mailbox {
-  envelopeOf(uid: number): Promise<{ from?: string; at?: Date } | undefined>;
-  replyUids(messageId: string): Promise<number[]>;
+export interface Envelope {
+  from?: string;
+  at?: Date;
 }
 
-/** The original's sender and date, and `laterAt`, the date of the latest message in INBOX, Archive or Sent that answers it. */
+/** What the history lookup reads beyond a Mailbox: a message's envelope, and the envelopes of the messages that name a Message-ID in In-Reply-To or References. */
+export interface HistoryBox extends Mailbox {
+  envelopeOf(uid: number): Promise<Envelope | undefined>;
+  answersTo(messageId: string): Promise<Envelope[]>;
+}
+
+export type HistoryPlace = "inbox" | "archive" | "junk" | "trash";
+
+/**
+ * `found` is true for a message in INBOX or Archive, with its sender, its date (each only when its envelope has one) and `laterAt`,
+ * the date of the latest message in INBOX, Archive or Sent that answers it. A message only in Junk or Trash is `found: false`
+ * with its `place`; one in none of them has no `place`.
+ */
 export interface DeskMailHistoryResult extends DeskWriteResult {
   found: boolean;
+  place?: HistoryPlace;
   from?: string;
   receivedAt?: string;
   laterAt?: string;
 }
 
-async function foundIn(box: HistoryBox, folder: string, messageId: string): Promise<{ from?: string; at?: Date } | undefined> {
+/** Whether the In-Reply-To or References header text names exactly this Message-ID; an IMAP header search only matches substrings. */
+export const namesMessage = (headers: string | undefined, messageId: string): boolean => messageIds(headers, Infinity).includes(messageId);
+
+async function locate(box: HistoryBox, folder: string, messageId: string): Promise<Envelope | undefined> {
   const release = await box.open(folder);
   try {
     const [uid] = await exactUids(box, messageId);
@@ -29,33 +45,44 @@ async function foundIn(box: HistoryBox, folder: string, messageId: string): Prom
 async function answerTimes(box: HistoryBox, folder: string, messageId: string): Promise<Date[]> {
   const release = await box.open(folder);
   try {
-    const times: Date[] = [];
-    for (const uid of await box.replyUids(messageId)) {
-      const at = (await box.envelopeOf(uid))?.at;
-      if (at) times.push(at);
-    }
-    return times;
+    return (await box.answersTo(messageId)).flatMap((envelope) => (envelope.at ? [envelope.at] : []));
   } finally {
     release();
   }
 }
 
+const complete = (envelope: Envelope): boolean => Boolean(envelope.from && envelope.at);
+
 /**
- * Looks a message up by Message-ID, read-only, in INBOX and Archive, and reports its sender and date together with the date of
- * the latest message in INBOX, Archive or Sent that answers it (In-Reply-To or References). A message in neither is `found: false`.
+ * Looks a message up by Message-ID, read-only. In INBOX and Archive it reports the message with the date of the latest message in
+ * INBOX, Archive or Sent that answers it. A copy with a full envelope is preferred over one without. A message found only in Junk
+ * or Trash is reported as not found there, with its place. A search that fails throws, so the command fails instead of reporting
+ * "no later reply".
  */
 export async function historyOf(req: Omit<DeskMailHistoryRequest, "action">, box: HistoryBox, inbox = "INBOX"): Promise<DeskMailHistoryResult> {
   const boxes = await box.folders();
   const archive = pickFolder(boxes, "archive");
-  const places = [inbox, ...(archive ? [archive] : [])];
-  let original: { from?: string; at?: Date } | undefined;
-  for (const folder of places) {
-    original = await foundIn(box, folder, req.messageId);
-    if (original) break;
+  const places: [HistoryPlace, string][] = [["inbox", inbox], ...(archive ? [["archive", archive] as [HistoryPlace, string]] : [])];
+  let original: { place: HistoryPlace; envelope: Envelope } | undefined;
+  for (const [place, folder] of places) {
+    const envelope = await locate(box, folder, req.messageId);
+    if (!envelope) continue;
+    if (!original || (!complete(original.envelope) && complete(envelope))) original = { place, envelope };
+    if (complete(envelope)) break;
   }
-  if (!original?.at || !original.from) return { id: req.messageId, found: false, message: `The message is not in the ${req.account} inbox or Archive.` };
+  if (!original) {
+    for (const place of ["trash", "junk"] as const) {
+      const folder = pickFolder(boxes, place);
+      if (folder && (await locate(box, folder, req.messageId))) return { id: req.messageId, found: false, place, message: `The message is in ${place === "trash" ? "Trash" : "Junk"}, not in the ${req.account} inbox or Archive.` };
+    }
+    return { id: req.messageId, found: false, message: `The message is not in the ${req.account} inbox, Archive, Junk or Trash.` };
+  }
+  const { from, at } = original.envelope;
   const answers: Date[] = [];
-  for (const folder of [...places, ...sentFolders(boxes)]) answers.push(...(await answerTimes(box, folder, req.messageId)));
-  const later = answers.filter((at) => at > original.at!).sort((a, b) => b.getTime() - a.getTime())[0];
-  return { id: req.messageId, found: true, from: original.from, receivedAt: original.at.toISOString(), ...(later ? { laterAt: later.toISOString() } : {}), message: later ? "The message has a later reply." : "The message has no later reply." };
+  if (at) for (const folder of [...places.map(([, path]) => path), ...sentFolders(boxes)]) answers.push(...(await answerTimes(box, folder, req.messageId)));
+  const later = answers.filter((answered) => at && answered > at).sort((a, b) => b.getTime() - a.getTime())[0];
+  return {
+    id: req.messageId, found: true, place: original.place, ...(from ? { from } : {}), ...(at ? { receivedAt: at.toISOString() } : {}), ...(later ? { laterAt: later.toISOString() } : {}),
+    message: later ? "The message has a later reply." : "The message has no later reply.",
+  };
 }
