@@ -60,8 +60,19 @@ it("reports a located message with a partial envelope as found, and prefers a fu
   expect(result).toMatchObject({ found: true, place: "inbox" });
   expect(result.from).toBeUndefined();
   expect(result.receivedAt).toBeUndefined();
+  expect(result.message).toBe("The message has no date, so its replies were not checked.");
+  expect(result.laterAt).toBeUndefined();
   const both = fakeBox({ INBOX: { 1: partial }, Archive: { 4: original } });
   expect(await historyOf(req, both.box)).toMatchObject({ found: true, place: "archive", from: "ada@example.org" });
+});
+
+it("does not claim there is no later reply when the original has no date and the reply search was skipped", async () => {
+  const undated: Stored = { id: `<${ID}>`, envelope: { from: "ada@example.org" } };
+  const f = fakeBox({ INBOX: { 1: undated, 2: stored("r1@example.org", "bob@example.org", "2026-11-11T08:00:00.000Z", [ID]) } });
+  const result = await historyOf(req, f.box);
+  expect(result).toMatchObject({ found: true, from: "ada@example.org" });
+  expect(result.receivedAt).toBeUndefined();
+  expect(result.message).not.toContain("no later reply");
 });
 
 it("reports not found for a message in neither INBOX nor Archive, and names Trash or Junk when it is there", async () => {

@@ -1,5 +1,6 @@
 import type { DeskMailLocateRequest, DeskMailMoveRequest, DeskMailRestoreRequest, DeskMoveTarget } from "./cortex-contract";
 import type { DeskMailLocateResult, DeskMailMoveResult } from "./contract";
+import type { DeskMailHistoryRequest } from "./history";
 import { isRecord } from "./guards";
 import { Refusal } from "./writers";
 
@@ -18,12 +19,6 @@ export interface Mailbox {
   unread(uid: number): Promise<boolean>;
   folders(): Promise<Folder[]>;
   move(uid: number, target: string): Promise<boolean>;
-}
-
-export interface DeskMailHistoryRequest {
-  action: "history";
-  account: string;
-  messageId: string;
 }
 
 export const MOVE_TARGETS: readonly DeskMoveTarget[] = ["archive", "junk", "trash"];

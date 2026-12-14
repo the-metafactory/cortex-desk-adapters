@@ -1,5 +1,5 @@
 import type { DeskWriteResult } from "./contract";
-import { exactUids, pickFolder, type DeskMailHistoryRequest, type Mailbox } from "./move";
+import { exactUids, pickFolder, type Mailbox } from "./move";
 import { messageIds } from "./mail-headers";
 import { sentFolders } from "./sent";
 
@@ -15,6 +15,12 @@ export interface HistoryBox extends Mailbox {
 }
 
 export type HistoryPlace = "inbox" | "archive" | "junk" | "trash";
+
+export interface DeskMailHistoryRequest {
+  action: "history";
+  account: string;
+  messageId: string;
+}
 
 /**
  * `found` is true for a message in INBOX or Archive, with its sender, its date (each only when its envelope has one) and `laterAt`,
@@ -32,24 +38,22 @@ export interface DeskMailHistoryResult extends DeskWriteResult {
 /** Whether the In-Reply-To or References header text names exactly this Message-ID; an IMAP header search only matches substrings. */
 export const namesMessage = (headers: string | undefined, messageId: string): boolean => messageIds(headers, Infinity).includes(messageId);
 
-async function locate(box: HistoryBox, folder: string, messageId: string): Promise<Envelope | undefined> {
+async function inFolder<T>(box: Mailbox, folder: string, work: () => Promise<T>): Promise<T> {
   const release = await box.open(folder);
   try {
-    const [uid] = await exactUids(box, messageId);
-    return uid === undefined ? undefined : (await box.envelopeOf(uid)) ?? {};
+    return await work();
   } finally {
     release();
   }
 }
 
-async function answerTimes(box: HistoryBox, folder: string, messageId: string): Promise<Date[]> {
-  const release = await box.open(folder);
-  try {
-    return (await box.answersTo(messageId)).flatMap((envelope) => (envelope.at ? [envelope.at] : []));
-  } finally {
-    release();
-  }
-}
+const locate = (box: HistoryBox, folder: string, messageId: string): Promise<Envelope | undefined> => inFolder(box, folder, async () => {
+  const [uid] = await exactUids(box, messageId);
+  return uid === undefined ? undefined : (await box.envelopeOf(uid)) ?? {};
+});
+
+const answerTimes = (box: HistoryBox, folder: string, messageId: string): Promise<Date[]> =>
+  inFolder(box, folder, async () => (await box.answersTo(messageId)).flatMap((envelope) => (envelope.at ? [envelope.at] : [])));
 
 const complete = (envelope: Envelope): boolean => Boolean(envelope.from && envelope.at);
 
@@ -83,6 +87,6 @@ export async function historyOf(req: Omit<DeskMailHistoryRequest, "action">, box
   const later = answers.filter((answered) => at && answered > at).sort((a, b) => b.getTime() - a.getTime())[0];
   return {
     id: req.messageId, found: true, place: original.place, ...(from ? { from } : {}), ...(at ? { receivedAt: at.toISOString() } : {}), ...(later ? { laterAt: later.toISOString() } : {}),
-    message: later ? "The message has a later reply." : "The message has no later reply.",
+    message: !at ? "The message has no date, so its replies were not checked." : later ? "The message has a later reply." : "The message has no later reply.",
   };
 }
