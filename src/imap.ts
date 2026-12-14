@@ -10,6 +10,7 @@ import { MAX_ORIGINAL, TOO_LARGE, type PhishingReportBox } from "./report";
 import { HEADER_FIELDS, headersOf, messageIds } from "./mail-headers";
 import { ReportRefusal, type Attachment, type ReportMailbox } from "./dmarc";
 import { bareMessageId, folderByUse, type Mailbox } from "./move";
+import type { HistoryBox } from "./history";
 import { firstParagraph, textPart, toDeskMail, type StructureNode } from "./imap-mail";
 import { ARCHIVE_NAMES, newestSent, replyCandidate, sentFolders, sentText, toSentMail, withReplies, type ReplyCandidate, type SentEnvelope } from "./sent";
 import { isRecord } from "./guards";
@@ -37,6 +38,20 @@ export function imapMailbox(client: ImapFlow): Mailbox {
     },
     folders: async () => (await client.list()).map((b) => ({ path: b.path, name: b.name, ...(b.specialUse ? { specialUse: b.specialUse } : {}) })),
     move: async (uid, target) => Boolean(await client.messageMove([uid], target, { uid: true })),
+  };
+}
+
+/** The Mailbox plus what the history lookup reads: a message's sender and date, and the messages that answer a Message-ID. */
+export function imapHistoryBox(client: ImapFlow): HistoryBox {
+  return {
+    ...imapMailbox(client),
+    envelopeOf: async (uid) => {
+      const [m] = await client.fetchAll([uid], { envelope: true }, { uid: true });
+      const from = m?.envelope?.from?.[0]?.address;
+      const at = m?.envelope?.date;
+      return m ? { ...(from ? { from } : {}), ...(at ? { at } : {}) } : undefined;
+    },
+    replyUids: async (messageId) => (await client.search({ or: [{ header: { "in-reply-to": messageId } }, { header: { references: messageId } }] }, { uid: true })) || [],
   };
 }
 
@@ -121,6 +136,8 @@ async function withImapClient<T>(account: string, work: (client: ImapFlow) => Pr
 export const withMailbox = <T>(account: string, work: (box: Mailbox) => Promise<T>, configPath?: string): Promise<T> => withImapClient(account, (client) => work(imapMailbox(client)), configPath);
 
 /** Connects to one account from the selected mail config, runs `work` on its read-only mailbox, and always logs out. */
+export const withHistoryBox = <T>(account: string, work: (box: HistoryBox) => Promise<T>, configPath?: string): Promise<T> => withImapClient(account, (client) => work(imapHistoryBox(client)), configPath);
+
 export const withReadBox = <T>(account: string, work: (box: ReadBox) => Promise<T>, configPath?: string): Promise<T> => withImapClient(account, (client) => work(imapReadBox(client)), configPath);
 
 export interface MailboxOptions {

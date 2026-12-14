@@ -20,6 +20,12 @@ export interface Mailbox {
   move(uid: number, target: string): Promise<boolean>;
 }
 
+export interface DeskMailHistoryRequest {
+  action: "history";
+  account: string;
+  messageId: string;
+}
+
 export const MOVE_TARGETS: readonly DeskMoveTarget[] = ["archive", "junk", "trash"];
 
 const TARGETS: Record<DeskMoveTarget, { flag: string; names: string[]; label: string }> = {
@@ -80,9 +86,10 @@ export function readTrashRequest(text: string): DeskMailMoveRequest {
  * Parses `{ action: "move", account, messageId, target }`, `{ action: "restore", account, messageId, from }` or
  * `{ action: "locate", account, messageId }`. A legacy `{ action: "trash", … }` reads as a move to Trash.
  */
-export function readMoveRequest(text: string): DeskMailMoveRequest | DeskMailRestoreRequest | DeskMailLocateRequest {
+export function readMoveRequest(text: string): DeskMailMoveRequest | DeskMailRestoreRequest | DeskMailLocateRequest | DeskMailHistoryRequest {
   const body = parse(text);
   if (body.action === "trash") return trashFrom(body);
+  if (body.action === "history") return { action: "history", ...addressOf(body) };
   if (body.action === "locate") return { action: "locate", ...addressOf(body) };
   if (body.action === "move") {
     if (!isTarget(body.target)) throw new Refusal("The request names no valid target: archive, junk or trash.");
@@ -92,10 +99,10 @@ export function readMoveRequest(text: string): DeskMailMoveRequest | DeskMailRes
     if (!isTarget(body.from)) throw new Refusal("The request names no valid folder to restore from: archive, junk or trash.");
     return { action: "restore", ...addressOf(body), from: body.from };
   }
-  throw new Refusal("This command only moves mail, moves it back to the inbox, or locates it.");
+  throw new Refusal("This command only moves mail, moves it back to the inbox, locates it, or reads its history.");
 }
 
-async function exactUids(box: Mailbox, messageId: string): Promise<number[]> {
+export async function exactUids(box: Mailbox, messageId: string): Promise<number[]> {
   const exact: number[] = [];
   for (const uid of await box.findUids(messageId)) {
     const id = await box.messageIdOf(uid);
