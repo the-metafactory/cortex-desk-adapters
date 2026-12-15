@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { DeskMailInvitation, DeskMailLink, DeskSourceMail } from "../src/cortex-contract";
 import { invitationsIn, linksIn, lookbackIn, readItems, type ReadBox, type ReadMessage, type ReadQuery } from "../src/imap";
 import { invitationOpen, lookbackItems } from "../src/invitation-lookback";
-import { readFirstParagraph, toDeskMail as emailToDeskMail, type EmailListEntry } from "../src/mail";
+import { readMailPreview, toDeskMail as emailToDeskMail, type EmailListEntry } from "../src/mail";
 import { bareMessageId } from "../src/move";
 
 const NOW = Date.parse("2026-11-02T12:00:00Z");
@@ -123,7 +123,7 @@ async function viaDeskMail(box: ReadBox): Promise<DeskSourceMail[]> {
   const older = lookbackItems(lookback.candidates, { account: "work", listed: new Set(listed.map((m) => bareMessageId(m.messageId))), replies: lookback.replies, now: NOW, limit: 10 });
   const items: DeskSourceMail[] = [];
   for (const m of listed) {
-    const paragraph = await readFirstParagraph(run, "work", m.uid, m.subject);
+    const { firstParagraph: paragraph } = await readMailPreview(run, "work", m.uid, m.subject);
     const found = invitations.get(m.uid);
     const invitation = found && invitationOpen(found, lookback.replies, NOW) ? found : undefined;
     const l = links.get(m.uid);

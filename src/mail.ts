@@ -1,7 +1,6 @@
 import type { DeskSourceMail } from "./cortex-contract";
 import { appleMailUrl } from "./apple-mail-url";
 import { bareMessageId } from "./move";
-import { sentText } from "./sent";
 import { HTML_TEXT_MAX, htmlText } from "./html-text";
 
 export { appleMailUrl };
@@ -52,35 +51,24 @@ function paragraphOf(body: string, subject?: string): string | undefined {
   return first.length > 400 ? `${first.slice(0, 397).trimEnd()}…` : first;
 }
 
-/**
- * The first paragraph a person would read: the body of `email get`, split on blank lines, skipping a short greeting
- * line and a heading that only repeats the subject, collapsed to one line and capped at 400 characters.
- * The CLI's `(no body)` placeholder is no paragraph.
- */
-export function firstParagraph(getOutput: string, subject?: string): string | undefined {
-  return paragraphOf(bodyOf(getOutput), subject);
+function standaloneReply(body: string, paragraph: string | undefined): boolean {
+  if (!paragraph) return false;
+  const [first, ...rest] = body.split("\n").map(line => line.trim()).filter(Boolean);
+  return first === paragraph && (rest[0] === "--" || rest.every(line => line.startsWith(">")));
 }
 
-/** The same paragraph from `email get --html` output, read from the HTML body's visible text. */
-export function firstParagraphOfHtml(getHtmlOutput: string, subject?: string): string | undefined {
-  return paragraphOf(htmlText(bodyOf(getHtmlOutput)), subject);
-}
-
-/**
- * The first paragraph of one message, read without marking it read (never `--mark-read`): the plain-text body, and
- * only when the CLI has none, the HTML body. `run` takes the `email` CLI's arguments and returns what it prints.
- */
-export async function readFirstParagraph(run: (args: string[]) => Promise<string>, account: string, uid: number, subject?: string): Promise<string | undefined> {
-  return (await readMailPreview(run, account, uid, subject)).firstParagraph;
+export function mailPreview(output: string, format: "text" | "html", subject?: string) {
+  const raw = bodyOf(output);
+  const body = format === "text" ? raw : htmlText(raw);
+  const firstParagraph = paragraphOf(body, subject);
+  const complete = format === "text" || (raw.length <= HTML_TEXT_MAX && !/<blockquote\b/i.test(raw));
+  return { firstParagraph, firstParagraphIsReply: complete && standaloneReply(body, firstParagraph) };
 }
 
 export async function readMailPreview(run: (args: string[]) => Promise<string>, account: string, uid: number, subject?: string) {
   const text = await run(["get", "-a", account, "-u", String(uid)]);
-  const html = hasNoTextBody(text) ? bodyOf(await run(["get", "--html", "-a", account, "-u", String(uid)])) : undefined;
-  const body = html === undefined ? bodyOf(text) : htmlText(html);
-  const firstParagraph = paragraphOf(body, subject);
-  const complete = html === undefined || (html.length <= HTML_TEXT_MAX && !/<blockquote\b/i.test(html));
-  return { firstParagraph, firstParagraphIsReply: complete && !!firstParagraph && sentText(body) === firstParagraph };
+  if (!hasNoTextBody(text)) return mailPreview(text, "text", subject);
+  return mailPreview(await run(["get", "--html", "-a", account, "-u", String(uid)]), "html", subject);
 }
 
 /**
@@ -115,7 +103,7 @@ export function toDeskMail(entry: EmailListEntry, account: string, paragraph: st
   };
 }
 
-/** The same paragraph from an HTML body read directly (over IMAP), by the same visible-text rules as `firstParagraphOfHtml`. */
+/** The same paragraph from an HTML body read directly (over IMAP), by the same visible-text rules as `mailPreview`. */
 export function firstParagraphOfHtmlBody(html: string, subject?: string): string | undefined {
   return paragraphOf(htmlText(html), subject);
 }

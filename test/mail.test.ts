@@ -1,6 +1,9 @@
 import { expect, it } from "bun:test";
-import { appleMailUrl, bodyTargets, firstParagraph, firstParagraphOfHtml, parseFrom, readFirstParagraph, readMailPreview, toDeskMail, type EmailListEntry } from "../src/mail";
+import { appleMailUrl, bodyTargets, mailPreview, parseFrom, readMailPreview, toDeskMail, type EmailListEntry } from "../src/mail";
 import { htmlText } from "../src/html-text";
+
+const firstParagraph = (output: string, subject?: string) => mailPreview(output, "text", subject).firstParagraph;
+const readFirstParagraph = async (...args: Parameters<typeof readMailPreview>) => (await readMailPreview(...args)).firstParagraph;
 
 it("parses a display name and address, lower-casing the address", () => {
   expect(parseFrom("Ada Lovelace <Ada@Example.org>")).toEqual({ name: "Ada Lovelace", address: "ada@example.org" });
@@ -67,7 +70,7 @@ it("gives no paragraph for an HTML mail with no visible text", async () => {
 
 it("never passes the CLI's placeholder on as a paragraph", async () => {
   expect(firstParagraph(getOutput("(no body)"))).toBeUndefined();
-  expect(firstParagraphOfHtml(getOutput("(no body)"))).toBeUndefined();
+  expect(mailPreview(getOutput("(no body)"), "html").firstParagraph).toBeUndefined();
   expect(await readFirstParagraph(fakeEmail("(no body)", "(no body)").run, "work", 7)).toBeUndefined();
   const listed = { uid: 1, messageId: "<m1@x>", from: "a@x.ch", subject: "s", date: "2026-10-30T14:28:39.000Z", flags: [] };
   expect(toDeskMail(listed, "work", "(no body)")).not.toHaveProperty("firstParagraph");
@@ -147,6 +150,7 @@ it("reads older replies to sent mail within a bounded extra batch", () => {
 it("only identifies a preview as the full reply when no further authored text follows", async () => {
   const read = (text: string, html = "") => readMailPreview(fakeEmail(text, html).run, "work", 7);
   expect(await read("Done.\n\nExcept the figures.")).toEqual({ firstParagraph: "Done.", firstParagraphIsReply: false });
+  expect((await read("Done.\n\n> Please check.\n\nExcept the figures.")).firstParagraphIsReply).toBe(false);
   expect(await read("Done!\n\n> Please check.")).toEqual({ firstParagraph: "Done!", firstParagraphIsReply: true });
   expect(await read("(no body)", "<p>Done.</p><p>Except the figures.</p>")).toEqual({ firstParagraph: "Done.", firstParagraphIsReply: false });
   expect(await read("(no body)", "<p>done</p><p>--</p><p>Ada</p>")).toEqual({ firstParagraph: "done", firstParagraphIsReply: true });
