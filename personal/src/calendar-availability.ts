@@ -44,18 +44,22 @@ function subMillisecond(instant: string): boolean {
   return /\.\d{3}\d*[1-9]/.test(instant);
 }
 
-export function fromRawExchange(input: unknown, window?: CalendarWindow): DeskSourceOutput {
-  const report = ExchangeAvailabilitySchema.parse(input);
-  if (window && (subMillisecond(report.from) || subMillisecond(report.to) ||
-      report.events.some(event => subMillisecond(event.start) || subMillisecond(event.end)))) {
+function selectWindowEvents(report: z.infer<typeof ExchangeAvailabilitySchema>, window: CalendarWindow) {
+  if (subMillisecond(report.from) || subMillisecond(report.to) ||
+      report.events.some(event => subMillisecond(event.start) || subMillisecond(event.end))) {
     throw new Error("Exchange interval precision exceeds milliseconds.");
   }
-  if (window && (Date.parse(report.from) > Date.parse(window.from) || Date.parse(report.to) < Date.parse(window.to))) {
+  const from = Date.parse(window.from);
+  const to = Date.parse(window.to);
+  if (Date.parse(report.from) > from || Date.parse(report.to) < to) {
     throw new Error("Exchange did not cover the requested interval.");
   }
-  const selected = window ? report.events.filter(event =>
-    Date.parse(event.start) < Date.parse(window.to) && Date.parse(event.end) > Date.parse(window.from)
-  ) : report.events;
+  return report.events.filter(event => Date.parse(event.start) < to && Date.parse(event.end) > from);
+}
+
+export function fromRawExchange(input: unknown, window?: CalendarWindow): DeskSourceOutput {
+  const report = ExchangeAvailabilitySchema.parse(input);
+  const selected = window ? selectWindowEvents(report, window) : report.events;
   const events = selected.map((event): DeskSourceEvent => ({
     id: event.id,
     start: event.start,
