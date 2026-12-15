@@ -1,4 +1,5 @@
 import { ImapFlow } from "imapflow";
+import { portableAppleMailUrl } from "./apple-mail-url";
 import type { ImapAccount } from "./imap-account";
 import { imapAccount } from "./imap-account";
 import type { DeskMailHeaders, DeskMailInvitation, DeskMailLink, DeskSourceMail, DeskSourceSentMail } from "./cortex-contract";
@@ -618,7 +619,7 @@ export async function readItems(box: ReadBox, input: ItemsInput): Promise<DeskSo
     const invitation = found && invitationOpen(found, lookback.replies, now) ? found : undefined;
     items.push({ ...item, ...(headers ? { headers } : {}), ...(links ? { links } : {}), ...(invitation ? { invitation } : {}) });
   }
-  const older = lookbackItems(lookback.candidates, { account: input.account, listed: new Set(items.map((i) => i.id)), replies: lookback.replies, now, limit: input.invite.limit });
+  const older = lookbackItems(lookback.candidates, { account: input.account, listed: new Set(items.map((i) => i.id)), replies: lookback.replies, now, limit: input.invite.limit, urlForId: portableAppleMailUrl });
   const olderHeaders = older.length === 0
     ? new Map<number, DeskMailHeaders>()
     : await box.inFolder("INBOX", async () => {

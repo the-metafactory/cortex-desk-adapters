@@ -155,10 +155,21 @@ describe("desk-imap", () => {
     expect(firstParagraph("Hi Ada,\n\nCould you look at the\nbudget?\n\n> old text\n")).toBe("Could you look at the budget?");
   });
 
+  it("links only the envelope’s own Message-ID, never an incomplete or unsafe value", () => {
+    const from = [{ address: "sam@example.org" }];
+    const item = (messageId: string) => toDeskMail({ messageId, from }, "example", undefined, new Date());
+    expect(item("one+two#three@example.org")?.url).toBe("message://%3Cone%2Btwo%23three%40example.org%3E");
+    expect(item("<ticket@[127.0.0.1]>")?.url).toBe("message://%3Cticket%40%5B127.0.0.1%5D%3E");
+    expect(toDeskMail({ from }, "example", undefined, new Date())).toBeNull();
+    for (const id of ["<a@b", "a@b>", "a..b@c", "a@b.", "a@b\n", "a@b><c@d", "a@b c@d", "a@b\r\nBcc: c@d", "a@b\0", "https://x.example", "a".repeat(513) + "@b"]) {
+      expect(item(id)).not.toHaveProperty("url");
+    }
+  });
+
   it("maps an envelope to a Desk mail item and drops one without a sender", () => {
     const date = new Date("2026-10-30T09:12:00Z");
     expect(toDeskMail({ messageId: "<m1@example.org>", subject: "Budget", date, from: [{ name: "Ada", address: "Ada@Example.org" }] }, "example", "Text", date)).toEqual({
-      kind: "mail", id: "m1@example.org", from: { name: "Ada", address: "ada@example.org" }, subject: "Budget", receivedAt: "2026-10-30T09:12:00.000Z", unread: true, firstParagraph: "Text", account: "example",
+      kind: "mail", id: "m1@example.org", url: "message://%3Cm1%40example.org%3E", from: { name: "Ada", address: "ada@example.org" }, subject: "Budget", receivedAt: "2026-10-30T09:12:00.000Z", unread: true, firstParagraph: "Text", account: "example",
     });
     expect(toDeskMail({ messageId: "<m2@example.org>", from: [] }, "example", undefined, date)).toBeNull();
   });

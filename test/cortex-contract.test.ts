@@ -38,7 +38,7 @@ it("source family: desk-ics prints output the SDK source schema accepts, event b
 it("source family: a mail item the IMAP source builds is accepted by the SDK mail schema, and a broken one is refused", () => {
   const date = new Date("2026-11-07T07:00:00Z");
   const item = toDeskMail({ messageId: "<m1@example.org>", subject: "Budget", date, from: [{ name: "Ada", address: "Ada@Example.org" }] }, "example", "Text", date);
-  expect(SourceMailSchema.parse(item).id).toBe("m1@example.org");
+  expect(SourceMailSchema.parse(item)).toMatchObject({ id: "m1@example.org", url: "message://%3Cm1%40example.org%3E" });
   expect(SourceMailSchema.safeParse({ ...item, from: undefined }).success).toBe(false);
 });
 

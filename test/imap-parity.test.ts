@@ -57,8 +57,8 @@ const PROJECTS: Fixture[] = [{ uid: 15, messageId: "<project@example.org>", subj
 
 const part = (f: Fixture) => ({ part: "1", type: f.type === "calendar" ? "text/calendar" : f.type });
 
-function fixtureBox(): { box: ReadBox; reads: string[] } {
-  const folders: Record<string, Fixture[]> = { INBOX, Sent: SENT, Projects: PROJECTS };
+function fixtureBox(inbox: Fixture[] = INBOX): { box: ReadBox; reads: string[] } {
+  const folders: Record<string, Fixture[]> = { INBOX: inbox, Sent: SENT, Projects: PROJECTS };
   const reads: string[] = [];
   let open = "";
   const current = (): Fixture[] => folders[open] ?? [];
@@ -136,6 +136,23 @@ const viaImap = (box: ReadBox, warn?: (line: string) => void): Promise<DeskSourc
   readItems(box, { account: "work", mailbox: "INBOX", limit: 30, self: SELF, invite: { days: 14, scan: 200, limit: 10 }, now: NOW, ...(warn ? { warn } : {}) });
 
 describe("desk-imap prints what desk-mail prints", () => {
+  test("every original opens by Message-ID with the same account and read state", async () => {
+    const personal = await viaDeskMail(fixtureBox().box);
+    const portable = await viaImap(fixtureBox().box);
+    const originals = (items: DeskSourceMail[]) => new Map(items.map(({ id, url, account, unread }) => [id, { url, account, unread }]));
+    expect(originals(portable)).toEqual(originals(personal));
+    expect(originals(portable).get("html@example.org")).toEqual({ url: "message://%3Chtml%40example.org%3E", account: "work", unread: true });
+    expect(originals(portable).get("older-open@example.org")?.unread).toBe(false);
+  });
+
+  test("an incomplete ID on an older invitation cannot link to a different original", async () => {
+    const inbox = INBOX.map((mail) => mail.uid === 15 ? { ...mail, messageId: "<older-open@example.org" } : mail);
+    const items = await viaImap(fixtureBox(inbox).box);
+    const older = items.find((item) => item.id === "older-open@example.org");
+    expect(older).toMatchObject({ account: "work", unread: false, invitation: { uid: "older-1" } });
+    expect(older).not.toHaveProperty("url");
+  });
+
   test("firstParagraph, links and invitation agree per Message-ID", async () => {
     const mail = derived(await viaDeskMail(fixtureBox().box));
     const imap = derived(await viaImap(fixtureBox().box));

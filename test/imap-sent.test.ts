@@ -149,6 +149,9 @@ describe("desk-imap --sent", () => {
 interface CliItem {
   kind: string;
   id: string;
+  url?: string;
+  account?: string;
+  unread?: boolean;
   references?: string[];
   replies?: { id: string }[];
 }
@@ -239,11 +242,14 @@ describe("desk-imap --sent over the command line", () => {
     expect(limit.stderr.trim()).toBe("--sent-limit must be a whole number from 1 to 200.");
   });
 
-  test("without --sent the output carries no sent item", async () => {
+  test("without --sent the command links the exact unread original in the selected account", async () => {
     const result = await onImap([]);
     expect(result.code).toBe(0);
-    expect(itemsOf(result.stdout).map((i) => i.kind)).toEqual(["mail"]);
-    expect(sentOf(result.stdout)).toEqual([]);
+    const items = itemsOf(result.stdout);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: "mail", id: "inbox@example.org", url: "message://%3Cinbox%40example.org%3E", account: "Work", unread: true });
+    const inboxOpen = (await events()).find((e) => e.event === "open" && e.value.path === "INBOX");
+    expect(inboxOpen?.value.readOnly).toBe(true);
   });
 
   test("unreadable sent mail leaves the inbox alone with one sent warning", async () => {
