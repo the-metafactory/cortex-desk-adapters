@@ -6,6 +6,7 @@ import { address, isAttribution, sentFolders } from "./sent";
 import { Refusal } from "./writers";
 
 export const DETAIL_BYTES = 256 * 1024;
+const DETAIL_PART_LIMIT = 50;
 const MATCH_LIMIT = 100;
 
 export interface DetailBox extends ReadBox, Pick<Mailbox, "findUids" | "messageIdOf"> {}
@@ -60,8 +61,8 @@ function parts(node: BodyPart | undefined): BodyPart[] {
 async function readParts(uid: number, selected: BodyPart[], box: DetailBox) {
   const chunks: string[] = [];
   let used = 0;
-  let truncated = false;
-  for (const part of selected) {
+  let truncated = selected.length > DETAIL_PART_LIMIT;
+  for (const part of selected.slice(0, DETAIL_PART_LIMIT)) {
     const separatorBytes = chunks.length ? 2 : 0;
     const remaining = DETAIL_BYTES - used - separatorBytes;
     if (remaining <= 0) {
@@ -71,10 +72,14 @@ async function readParts(uid: number, selected: BodyPart[], box: DetailBox) {
     const bytes = Buffer.from(await box.text(uid, part.part ?? "1", remaining + 1));
     // Encoded size can overestimate decoded size; flag a possibly clipped decoder too.
     truncated ||= bytes.length > remaining || (part.size ?? 0) > remaining;
-    used += Math.min(bytes.length, remaining) + separatorBytes;
+    used += Math.min(bytes.length, remaining);
     const bounded = new TextDecoder().decode(bytes.subarray(0, remaining), { stream: true });
-    chunks.push((part.type?.toLowerCase() === "text/html"
-      ? htmlText(bounded).replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, "\n\n") : bounded).trim());
+    const text = (part.type?.toLowerCase() === "text/html"
+      ? htmlText(bounded).replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, "\n\n") : bounded).trim();
+    if (text) {
+      used += separatorBytes;
+      chunks.push(text);
+    }
   }
   return { ...detailText(chunks.join("\n\n")), truncated };
 }

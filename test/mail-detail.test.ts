@@ -173,6 +173,56 @@ describe("released mail detail command with synthetic IMAP", () => {
     });
   }
 
+  for (const portable of [false, true]) {
+    it(`skips empty rendered inline parts with ${portable ? "portable" : "personal"} config`, async () => {
+      await setup({ INBOX: [mail({
+        body: "unused", partBodies: {
+          "1": "First paragraph.", "3": " \t\n", "5": "<p> </p><script>hidden</script>",
+          "7": "Second paragraph.", "8": "",
+        },
+        structure: { type: "multipart/mixed", childNodes: [
+          { type: "text/plain", part: "1" }, { type: "image/png", part: "2" },
+          { type: "text/plain", part: "3" }, { type: "image/png", part: "4" },
+          { type: "text/html", part: "5" }, { type: "image/png", part: "6" },
+          { type: "text/plain", part: "7" }, { type: "text/plain", part: "8" },
+        ] },
+      })] });
+      expect(await command(request(), portable ? ["--config", join(dir, "portable.json")] : [])).toMatchObject({
+        code: 0, stderr: "", result: { status: "found", truncated: false, text: "First paragraph.\n\nSecond paragraph." },
+      });
+    });
+
+    for (const count of [50, 51, 1000]) {
+      it(`bounds downloads for ${count} mostly empty parts with ${portable ? "portable" : "personal"} config`, async () => {
+        const partBodies = Object.fromEntries(Array.from({ length: count }, (_, index) => [String(index + 1),
+          index === 0 ? "Opening." : index === 49 ? "Last allowed paragraph." : index === 50 ? "Beyond the limit." : "",
+        ]));
+        await setup({ INBOX: [mail({
+          body: "unused", partBodies,
+          structure: { type: "multipart/mixed", childNodes: Object.keys(partBodies).map(part => ({ type: "text/plain", part })) },
+        })] });
+        expect(await command(request(), portable ? ["--config", join(dir, "portable.json")] : [])).toMatchObject({
+          code: 0, stderr: "", result: { status: "found", truncated: count > 50, text: "Opening.\n\nLast allowed paragraph." },
+        });
+        const log = await events();
+        expect(log.filter(e => e.event === "download")).toHaveLength(50);
+        expect(log.filter(e => e.event === "write" || e.event === "remote")).toEqual([]);
+      });
+    }
+  }
+
+  it("charges empty part bytes without charging an unused paragraph separator", async () => {
+    const last = "a".repeat(DETAIL_BYTES - 8 - 3 - 2);
+    await setup({ INBOX: [mail({
+      body: "unused", partBodies: { "1": "Opening.", "2": " \t\n", "3": last },
+      structure: { type: "multipart/mixed", childNodes: [
+        { type: "text/plain", part: "1" }, { type: "text/plain", part: "2" }, { type: "text/plain", part: "3" },
+      ] },
+    })] });
+    expect((await command()).result).toMatchObject({ status: "found", truncated: false, text: "Opening.\n\n" + last });
+    expect((await events()).filter(e => e.event === "download")[2]!.value.options.maxBytes).toBe(last.length + 1);
+  });
+
   it("keeps an HTML body and its separate plain-text footer", async () => {
     await setup({ INBOX: [mail({
       body: "unused", partBodies: {
