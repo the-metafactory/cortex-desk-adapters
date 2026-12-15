@@ -7,7 +7,7 @@
  * Authentication-Results, Reply-To, In-Reply-To) are read over IMAP with BODY.PEEK; without them the mail is listed as before.
  * For the newest --bodies unread messages, the links of the HTML body whose text names a host are read with BODY.PEEK too.
  * With --sent, the account's sent mail of the last --sent-days days (default 14, newest --sent-limit, default 40) is
- * listed too, as `sent` items with the replies found in INBOX and the archive, read-only.
+ * listed too, with replies found in INBOX and the archive. Up to --bodies additional listed INBOX replies get body text.
  * For every listed message, read or unread, a text/calendar part that holds a meeting request becomes the item's
  * `invitation`, unless the account's Sent folders hold an iTIP REPLY for it (same UID, SEQUENCE at least as new) or the
  * event is over. The look-back covers the longer of --days and --invite-days (default 14, at most 60): Sent for
@@ -72,16 +72,25 @@ const problems: string[] = [];
 let junkRead = false;
 for (const account of values.account ?? []) {
   const listed = JSON.parse(await run(["list", "-a", account, "-s", values.days ?? "3", "-l", values.limit ?? "40", "-o", "json"])) as EmailListEntry[];
+  const warn = (line: string): void => void process.stderr.write(`desk-mail: ${account}: ${line}\n`);
+  const sent: DeskSourceSentMail[] = [];
+  if (values.sent) {
+    try {
+      sent.push(...(await readSent(account, { days: sentDays, limit: sentLimit, warn })));
+    } catch (err) {
+      warn(`sent mail was not read: ${errorText(err)}`);
+    }
+  }
+  const replies = new Set(sent.flatMap(m => (m.replies ?? []).map(reply => reply.id)));
   const unread = unreadTargets(listed, Number(values.bodies));
   const paragraphs = new Map<number, string | undefined>();
-  for (const m of bodyTargets(listed, Number(values.bodies))) {
+  for (const m of bodyTargets(listed, Number(values.bodies), replies)) {
     try {
       paragraphs.set(m.uid, await readFirstParagraph(run, account, m.uid, m.subject));
     } catch {
       paragraphs.set(m.uid, m.snippet);
     }
   }
-  const warn = (line: string): void => void process.stderr.write(`desk-mail: ${account}: ${line}\n`);
   const orEmpty = <V>(what: string) => (err: unknown): Map<number, V> => {
     warn(`${what} were not read: ${errorText(err)}`);
     return new Map();
@@ -119,13 +128,7 @@ for (const account of values.account ?? []) {
     problems.push(`${account}: junk mail was not read: ${errorText(err)}`);
     warn(`junk mail was not read: ${errorText(err)}`);
   }
-  if (values.sent) {
-    try {
-      items.push(...(await readSent(account, { days: sentDays, limit: sentLimit, warn })));
-    } catch (err) {
-      warn(`sent mail was not read: ${errorText(err)}`);
-    }
-  }
+  items.push(...sent);
 }
 
 const output: DeskSourceOutput = { capabilities: ["attention"], items, ...(junkRead ? { junk } : {}), ...(problems.length ? { problems } : {}) };
