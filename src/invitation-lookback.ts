@@ -28,12 +28,16 @@ export interface LookbackCandidate {
   invitation: DeskMailInvitation;
 }
 
+type MessageUrl = (rawMessageId: string) => string | undefined;
+
 /** One INBOX mail read only for its invitation, as a Desk mail item; null without a Message-ID, a sender or a date. */
-export function lookbackMail(c: LookbackCandidate, account: string): DeskSourceMail | null {
-  const id = c.envelope.messageId ? bareMessageId(c.envelope.messageId) : "";
+export function lookbackMail(c: LookbackCandidate, account: string, urlForId: MessageUrl = (raw) => appleMailUrl(bareMessageId(raw))): DeskSourceMail | null {
+  const rawId = c.envelope.messageId ?? "";
+  const id = bareMessageId(rawId);
   const from = address(c.envelope.from?.[0]);
   if (!id || !from || !c.envelope.date || Number.isNaN(c.envelope.date.getTime())) return null;
   const subject = (c.envelope.subject ?? "").replace(/\s+/g, " ").trim().slice(0, 500) || "(no subject)";
+  const url = urlForId(rawId);
   return {
     kind: "mail",
     id,
@@ -41,7 +45,7 @@ export function lookbackMail(c: LookbackCandidate, account: string): DeskSourceM
     subject,
     receivedAt: c.envelope.date.toISOString(),
     unread: !(c.flags?.has("\\Seen") ?? false),
-    url: appleMailUrl(id),
+    ...(url ? { url } : {}),
     account,
     invitation: c.invitation,
   };
@@ -51,13 +55,13 @@ export function lookbackMail(c: LookbackCandidate, account: string): DeskSourceM
  * The look-back mails to add: open invitations only, not already listed (by Message-ID), newest first, at most `limit`.
  * No other mail is added, so read mail without an open invitation never comes back.
  */
-export function lookbackItems(candidates: readonly LookbackCandidate[], input: { account: string; listed: ReadonlySet<string>; replies: Replies; now: number; limit: number }): { uid: number; mail: DeskSourceMail }[] {
+export function lookbackItems(candidates: readonly LookbackCandidate[], input: { account: string; listed: ReadonlySet<string>; replies: Replies; now: number; limit: number; urlForId?: MessageUrl }): { uid: number; mail: DeskSourceMail }[] {
   const seen = new Set(input.listed);
   const out: { uid: number; mail: DeskSourceMail }[] = [];
   for (const c of [...candidates].sort((a, b) => b.uid - a.uid)) {
     if (out.length >= input.limit) break;
     if (!invitationOpen(c.invitation, input.replies, input.now)) continue;
-    const mail = lookbackMail(c, input.account);
+    const mail = lookbackMail(c, input.account, input.urlForId);
     if (!mail || seen.has(mail.id)) continue;
     seen.add(mail.id);
     out.push({ uid: c.uid, mail });

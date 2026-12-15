@@ -1,5 +1,7 @@
+import { portableAppleMailUrl } from "./apple-mail-url";
 import type { DeskSourceMail } from "./cortex-contract";
 import { imapAccount } from "./imap-account";
+import { bareMessageId } from "./move";
 import type { MailConfigReader } from "./mail-config";
 import { spawnRunner, type Runner } from "./run";
 import { Refusal } from "./writers";
@@ -92,14 +94,14 @@ export function firstParagraph(text: string, max = 400): string | undefined {
   return first.length > max ? `${first.slice(0, max - 1)}…` : first;
 }
 
-const bare = (id: string): string => id.trim().replace(/^<|>$/g, "");
-
 export function toDeskMail(envelope: ListedEnvelope, account: string, paragraph: string | undefined, fallbackDate: Date): DeskSourceMail | null {
   const sender = envelope.from?.[0];
   const address = sender?.address?.trim().toLowerCase();
-  const id = envelope.messageId ? bare(envelope.messageId) : "";
+  const raw = envelope.messageId ?? "";
+  const id = bareMessageId(raw);
   if (!address || !id) return null;
   const name = sender?.name?.trim();
+  const url = portableAppleMailUrl(raw);
   return {
     kind: "mail",
     id,
@@ -107,6 +109,7 @@ export function toDeskMail(envelope: ListedEnvelope, account: string, paragraph:
     subject: envelope.subject?.trim() || "(no subject)",
     receivedAt: (envelope.date ?? fallbackDate).toISOString(),
     unread: true,
+    ...(url ? { url } : {}),
     ...(paragraph ? { firstParagraph: paragraph } : {}),
     account,
   };
