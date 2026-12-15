@@ -1,3 +1,4 @@
+import { isAttribution } from "./sent";
 import type { DeskSourceMail } from "./cortex-contract";
 import { appleMailUrl } from "./apple-mail-url";
 import { bareMessageId } from "./move";
@@ -54,7 +55,11 @@ function paragraphOf(body: string, subject?: string): string | undefined {
 function standaloneReply(body: string, paragraph: string | undefined): boolean {
   if (!paragraph) return false;
   const [first, ...rest] = body.split("\n").map(line => line.trim()).filter(Boolean);
-  return first === paragraph && (rest[0] === "--" || rest.every(line => line.startsWith(">")));
+  if (first !== paragraph) return false;
+  const quote = rest.findIndex(line => line.startsWith(">"));
+  if (quote < 0) return rest.length === 0 || rest[0] === "--";
+  if (!rest.slice(quote).every(line => line.startsWith(">"))) return false;
+  return quote === 0 || rest[0] === "--" || (quote === 1 && isAttribution(rest[0]!));
 }
 
 export function mailPreview(output: string, format: "text" | "html", subject?: string) {
@@ -65,6 +70,7 @@ export function mailPreview(output: string, format: "text" | "html", subject?: s
   return { firstParagraph, firstParagraphIsReply: complete && standaloneReply(body, firstParagraph) };
 }
 
+/** Read without --mark-read, falling back to HTML only for missing text. The flag requires a standalone line with at most a signature or quoted history after it. */
 export async function readMailPreview(run: (args: string[]) => Promise<string>, account: string, uid: number, subject?: string) {
   const text = await run(["get", "-a", account, "-u", String(uid)]);
   if (!hasNoTextBody(text)) return mailPreview(text, "text", subject);

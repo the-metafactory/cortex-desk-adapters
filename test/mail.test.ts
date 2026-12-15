@@ -151,6 +151,9 @@ it("only identifies a preview as the full reply when no further authored text fo
   const read = (text: string, html = "") => readMailPreview(fakeEmail(text, html).run, "work", 7);
   expect(await read("Done.\n\nExcept the figures.")).toEqual({ firstParagraph: "Done.", firstParagraphIsReply: false });
   expect((await read("Done.\n\n> Please check.\n\nExcept the figures.")).firstParagraphIsReply).toBe(false);
+  expect((await read("Done.\n\n--\nAda\n> Please check.\nExcept the figures.")).firstParagraphIsReply).toBe(false);
+  expect((await read("Done.\n\nOn Mon, Ada wrote:\n> Please check.")).firstParagraphIsReply).toBe(true);
+  expect((await read("Done.\n\nOn Mon, Ada wrote:")).firstParagraphIsReply).toBe(false);
   expect(await read("Done!\n\n> Please check.")).toEqual({ firstParagraph: "Done!", firstParagraphIsReply: true });
   expect(await read("(no body)", "<p>Done.</p><p>Except the figures.</p>")).toEqual({ firstParagraph: "Done.", firstParagraphIsReply: false });
   expect(await read("(no body)", "<p>done</p><p>--</p><p>Ada</p>")).toEqual({ firstParagraph: "done", firstParagraphIsReply: true });

@@ -24,11 +24,17 @@ export function sentFolders(boxes: readonly SentFolder[]): string[] {
 
 export const SENT_LIMITS = { recipients: 20, replies: 10, text: 1000, subject: 500 } as const;
 
-const QUOTE_START: readonly RegExp[] = [
-  /^>/,
+const ATTRIBUTIONS = [
   /^on .{1,200} wrote:$/i,
   /^am .{1,200} schrieb .{0,200}:$/i,
   /^le .{1,200} a écrit\s?:$/i,
+];
+
+export const isAttribution = (line: string): boolean => ATTRIBUTIONS.some(pattern => pattern.test(line));
+
+const QUOTE_START: readonly RegExp[] = [
+  /^>/,
+  ...ATTRIBUTIONS,
   /^-{2,}\s*(original message|ursprüngliche nachricht|message d'origine|forwarded message|weitergeleitete nachricht)/i,
   /^(from|von|de):\s.+/i,
   /^-- ?$/,
