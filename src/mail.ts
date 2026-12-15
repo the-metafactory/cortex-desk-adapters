@@ -77,7 +77,7 @@ export async function readFirstParagraph(run: (args: string[]) => Promise<string
 
 /**
  * The messages whose body is read: the newest `count` listed INBOX messages, read or unread, and the newest `count`
- * unread ones beyond them. A read message can still wait in the inbox, and its card needs the paragraph too.
+ * unread ones. The bare Message-IDs in `replies` select up to `count` additional listed replies to sent mail.
  */
 export function bodyTargets(listed: EmailListEntry[], count: number, replies?: ReadonlySet<string>): EmailListEntry[] {
   const targets = new Set([...listed.slice(0, count), ...unreadTargets(listed, count)]);

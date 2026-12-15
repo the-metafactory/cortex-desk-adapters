@@ -7,7 +7,7 @@
  * Authentication-Results, Reply-To, In-Reply-To) are read over IMAP with BODY.PEEK; without them the mail is listed as before.
  * For the newest --bodies unread messages, the links of the HTML body whose text names a host are read with BODY.PEEK too.
  * With --sent, the account's sent mail of the last --sent-days days (default 14, newest --sent-limit, default 40) is
- * listed too, as `sent` items with the replies found in INBOX and the archive, read-only.
+ * listed too, with replies found in INBOX and the archive. Up to --bodies additional listed INBOX replies get body text.
  * For every listed message, read or unread, a text/calendar part that holds a meeting request becomes the item's
  * `invitation`, unless the account's Sent folders hold an iTIP REPLY for it (same UID, SEQUENCE at least as new) or the
  * event is over. The look-back covers the longer of --days and --invite-days (default 14, at most 60): Sent for
