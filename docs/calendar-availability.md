@@ -25,3 +25,16 @@ Build with `mac/build-availability.sh /path/to/new-output-directory`. The build 
 Calendar access belongs to the reviewed executable. Run `--status` first. A new grant requires explicit approval and the separate `--request-access` operation. Update the configured source command only after access and readback qualification. Rollback restores the exact previous source command; it does not rebuild or re-sign either reader.
 
 The new reader has no create, update, or delete operation. The installed `ical` and existing derived `exchange availability` command are unchanged.
+
+## Invitation windows
+
+For a single availability read, set both `DESK_CALENDAR_FROM` and `DESK_CALENDAR_TO` on the child command only. Use UTC `Date.toISOString()` timestamps with milliseconds, for example `2026-11-03T10:00:00.000Z` through `2026-11-03T11:00:00.000Z`. Leave both unset for ordinary reads, which still use `--days` (default 5). Missing, noncanonical, reversed or equal bounds fail the read.
+
+The interval overrides the ordinary horizon. Events must start before the end and finish after the start. Results keep their real endpoints and calendar identities. Only the requested interval is reported as coverage. Keep these results separate from the ordinary refresh.
+
+- The native availability reader queries EventKit with those exact bounds and the same included and excluded calendars. It limits interval length to 60 elapsed days and refuses to combine an interval with an access operation.
+- `desk-calendar --exchange --availability` requests the smallest `--next` from 1 through 60 covering the end, counting calendar days from local midnight. Earlier starts and later ends are unsupported. A long lookahead can hit provider limits even for a short invitation. The adapter checks the returned bounds and completeness across the entire raw report before narrowing. Short reports fail and incomplete reports stay partial, even when the problem lies outside the invitation.
+
+Deploy the wrapper and qualify a separate native build using the installation steps above before relying on targeted reads. Older readers may ignore the interval. A missing, short or partial response leaves availability unknown. No Exchange reader replacement is required for the version with local-midnight `availability-raw --next` support.
+
+Run the native window checks without requesting access using `swiftc mac/calendar-window.swift mac/test-window.swift -o /tmp/desk-window-test && /tmp/desk-window-test`.
