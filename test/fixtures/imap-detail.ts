@@ -90,9 +90,8 @@ mock.module("imapflow", () => ({
     async download(rawUid: string, part: string, options: { uid: boolean; maxBytes: number }) {
       const item = folders.get(this.folder)?.[Number(rawUid) - 1];
       if (!item || !options.uid || /^(ambiguous|prefix-reply|malformed|unsupported)@/.test(item.id)) throw new Error("Unexpected body fetch");
-      const body = "parts" in item
-        ? (item.parts as Record<string, string>)[part]
-        : part === "1" ? item.body : undefined;
+      const parts: Record<string, string | undefined> = "parts" in item ? item.parts : { "1": item.body };
+      const body = parts[part];
       if (body === undefined) throw new Error("Unexpected MIME part");
       return { content: Readable.from([Buffer.from(body).subarray(0, options.maxBytes)]) };
     }
