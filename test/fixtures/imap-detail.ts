@@ -13,6 +13,14 @@ const reply = {
 };
 const sent = { id: sentId, from: "principal@example.test", at: date, to: correspondent, body: "Old Sent note." };
 const large = "x".repeat(262_145);
+const mixed = {
+  type: "multipart/mixed", childNodes: [
+    { type: "text/plain", part: "1" }, { type: "image/png", part: "2" }, { type: "text/plain", part: "3" },
+  ],
+};
+const alternative = {
+  type: "multipart/alternative", childNodes: [{ type: "text/plain", part: "1" }, { type: "text/html", part: "2" }],
+};
 const folders = new Map([
   ["INBOX", [
     reply,
@@ -23,6 +31,9 @@ const folders = new Map([
     { ...reply, id: "malformed@example.test", malformed: true },
     { ...reply, id: "unsupported@example.test", type: "application/pdf" },
     { ...reply, id: "empty@example.test", body: "" },
+    { ...reply, id: "mixed@example.test", structure: mixed, parts: { "1": "First part.", "3": "Later part." } },
+    { ...reply, id: "alternative@example.test", structure: alternative, parts: { "1": " ", "2": "<p>HTML fallback.</p>" } },
+    { ...reply, id: "preferred@example.test", structure: alternative, parts: { "1": "Plain preferred.", "2": "<p>HTML omitted.</p>" } },
   ]],
   ["Archive", [
     { ...reply, id: "ambiguous@example.test" },
@@ -71,15 +82,19 @@ mock.module("imapflow", () => ({
             ...("to" in item ? { to: [{ address: item.to }] } : {}),
             ...("parent" in item ? { inReplyTo: `<${item.parent}>` } : {}),
           },
-          bodyStructure: { type: "type" in item ? item.type : "text/plain" },
+          bodyStructure: "structure" in item ? item.structure : { type: "type" in item ? item.type : "text/plain" },
           ...("references" in item ? { headers: Buffer.from(`In-Reply-To: <${item.parent}>\r\nReferences: ${item.references.map(id => `<${id}>`).join(" ")}\r\n`) } : {}),
         }];
       });
     }
     async download(rawUid: string, part: string, options: { uid: boolean; maxBytes: number }) {
       const item = folders.get(this.folder)?.[Number(rawUid) - 1];
-      if (!item || !options.uid || part !== "1" || /^(ambiguous|prefix-reply|malformed|unsupported)@/.test(item.id)) throw new Error("Unexpected body fetch");
-      return { content: Readable.from([Buffer.from(item.body).subarray(0, options.maxBytes)]) };
+      if (!item || !options.uid || /^(ambiguous|prefix-reply|malformed|unsupported)@/.test(item.id)) throw new Error("Unexpected body fetch");
+      const body = "parts" in item
+        ? (item.parts as Record<string, string>)[part]
+        : part === "1" ? item.body : undefined;
+      if (body === undefined) throw new Error("Unexpected MIME part");
+      return { content: Readable.from([Buffer.from(body).subarray(0, options.maxBytes)]) };
     }
   },
 }));

@@ -28,10 +28,12 @@ async function main() {
   if (direct && (values.config !== undefined || allowed.length !== 1)) throw new Error("Invalid direct IMAP options");
   if (!allowed.includes(request.account)) return { ...identity, status: "unknown" };
 
+  let stage = "configuration";
   try {
     const source = direct
       ? await resolveImapSource({ ...values, account: allowed[0] })
       : await imapAccount(request.account, spawnRunner, values.config);
+    stage = "connection";
     const client = new ImapFlow({
       host: source.host, port: source.port, secure: source.secure,
       ...(source.secure ? {} : { doSTARTTLS: true }),
@@ -40,6 +42,7 @@ async function main() {
     client.on("error", () => undefined);
     try {
       await client.connect();
+      stage = "read";
       const box = {
         ...imapReadBox(client),
         messageIdCandidates: async (messageId: string) => {
@@ -53,6 +56,7 @@ async function main() {
       await client.logout().catch(() => client.close());
     }
   } catch {
+    process.stderr.write(`desk-mail-detail: ${stage} failed\n`);
     return { ...identity, status: "failed" };
   }
 }

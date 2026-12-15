@@ -38,40 +38,95 @@ function referencesOf(request: Request, message: ReadMessage): string[] {
     MailDetailCommandRequestSchema.safeParse({ ...request, messageId }).success).slice(-100);
 }
 
-async function exactInFolder(box: DetailBox, messageId: string): Promise<ReadMessage[]> {
+async function exactInFolder(box: DetailBox, messageId: string, readMetadata = false): Promise<ReadMessage[]> {
   const uids = await box.messageIdCandidates(messageId);
   if (!uids.length) return [];
   if (uids.length > 200) throw new Error("Too many Message-ID candidates");
-  const messages = await box.fetch(uids, { envelope: true, bodyStructure: true, internalDate: true, headers: ["references"] });
+  const messages = await box.fetch(uids, {
+    envelope: true,
+    ...(readMetadata ? { bodyStructure: true, internalDate: true, headers: ["references"] } : {}),
+  });
   return messages.filter(({ envelope }) => envelope?.messageId === messageId || envelope?.messageId === `<${messageId}>`);
 }
 
 interface DetailPart extends StructureNode {
   dispositionParameters?: { filename?: string };
-  parameters?: { name?: string };
+  id?: string;
+  parameters?: { name?: string; start?: string };
   childNodes?: DetailPart[];
 }
 
-function bodyPart(node: DetailPart | undefined, type: string): string | undefined {
-  if (!node || node.disposition?.toLowerCase() === "attachment" || node.dispositionParameters?.filename || node.parameters?.name) return undefined;
-  const mediaType = node.type.toLowerCase();
-  if (mediaType === type) return node.part ?? "1";
-  if (!mediaType.startsWith("multipart/")) return undefined;
-  for (const child of node.childNodes ?? []) {
-    const part = bodyPart(child, type);
-    if (part) return part;
-  }
-  return undefined;
+interface BodyRead {
+  text: string;
+  html: boolean;
 }
 
-export async function readMailDetail(box: DetailBox, request: Request, inbox = "INBOX"): Promise<Result> {
-  const identity = { account: request.account, messageId: request.messageId };
-  const folders = await box.folders();
+async function readBody(box: DetailBox, message: ReadMessage) {
+  let remaining = BODY_BYTES;
+  let truncated = false;
+
+  async function readPart(node: DetailPart | undefined): Promise<BodyRead[]> {
+    if (!node || node.disposition?.toLowerCase() === "attachment" || node.dispositionParameters?.filename || node.parameters?.name) return [];
+    const type = node.type.toLowerCase();
+    const children = node.childNodes ?? [];
+    if (type === "multipart/alternative") {
+      const plain = children.filter(child => child.type.toLowerCase() === "text/plain");
+      const fallback = children.filter(child => child.type.toLowerCase() !== "text/plain").reverse();
+      for (const alternative of [...plain, ...fallback]) {
+        const parts = await readPart(alternative);
+        if (parts.length || truncated) return parts;
+      }
+      return [];
+    }
+    if (type === "multipart/related") {
+      const start = node.parameters?.start;
+      return readPart(start ? children.find(child => child.id === start) : children[0]);
+    }
+    if (type.startsWith("multipart/")) {
+      const parts: BodyRead[] = [];
+      for (const child of children) parts.push(...await readPart(child));
+      return parts;
+    }
+    const html = type === "text/html";
+    if (!html && type !== "text/plain") return [];
+    if (remaining <= 0) {
+      truncated = true;
+      return [];
+    }
+
+    const raw = await box.text(message.uid, node.part ?? "1", remaining + 1);
+    remaining -= Buffer.byteLength(raw);
+    truncated ||= remaining < 0 || (html && raw.length > HTML_TEXT_MAX);
+    const normalized = (html ? htmlText(raw).replace(/\n[ \t\n]*\n/g, "\n\n") : raw)
+      .replace(/\r\n?/g, "\n")
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+      .trim();
+    return normalized ? [{ text: normalized, html }] : [];
+  }
+
+  const parts = await readPart(message.bodyStructure as DetailPart | undefined);
+  if (!parts.length) return undefined;
+  const combined = parts.map(part => part.text).join("\n\n");
+  const body = truncated || parts.some(part => part.html) ? { text: combined } : splitQuote(combined);
+  return {
+    text: body.text.slice(0, TEXT_LIMIT),
+    ...(body.quoted ? { quoted: body.quoted.slice(0, TEXT_LIMIT) } : {}),
+    truncated: truncated || body.text.length > TEXT_LIMIT || (body.quoted?.length ?? 0) > TEXT_LIMIT,
+  };
+}
+
+function searchPlaces(folders: Awaited<ReturnType<DetailBox["folders"]>>, inbox: string): Map<string, Place> {
   const archive = folderByUse(folders, "\\Archive", ARCHIVE_NAMES);
   const paths = new Map<string, Place>([["INBOX", "inbox"]]);
   if (inbox.toUpperCase() !== "INBOX") paths.set(inbox, "inbox");
   if (archive && !paths.has(archive)) paths.set(archive, "archive");
   for (const path of sentFolders(folders)) if (!paths.has(path)) paths.set(path, "sent");
+  return paths;
+}
+
+export async function readMailDetail(box: DetailBox, request: Request, inbox = "INBOX"): Promise<Result> {
+  const identity = { account: request.account, messageId: request.messageId };
+  const paths = searchPlaces(await box.folders(), inbox);
 
   let match: { path: string; place: Place } | undefined;
   for (const [path, place] of paths) {
@@ -82,7 +137,7 @@ export async function readMailDetail(box: DetailBox, request: Request, inbox = "
   if (!match) return { ...identity, status: "missing" };
   const { path, place } = match;
   return box.inFolder(path, async () => {
-    const exact = await exactInFolder(box, request.messageId);
+    const exact = await exactInFolder(box, request.messageId, true);
     const [message] = exact;
     if (!message || exact.length !== 1) return { ...identity, status: "unknown" };
     const envelope = message.envelope;
@@ -90,26 +145,14 @@ export async function readMailDetail(box: DetailBox, request: Request, inbox = "
     const date = envelope?.date ?? (place === "sent" || !message.internalDate ? undefined : new Date(message.internalDate));
     if (!from || !date || !Number.isFinite(date.getTime())) return { ...identity, status: "unknown" };
 
-    const structure = message.bodyStructure as DetailPart | undefined;
-    const plain = bodyPart(structure, "text/plain");
-    const part = plain ?? bodyPart(structure, "text/html");
-    if (!part) return { ...identity, status: "failed" };
-    const raw = await box.text(message.uid, part, BODY_BYTES + 1);
-    const normalized = (plain ? raw : htmlText(raw))
-      .replace(/\r\n?/g, "\n")
-      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
-      .trim();
-    if (!normalized) return { ...identity, status: "failed" };
-    const body = plain ? splitQuote(normalized) : { text: normalized.replace(/\n[ \t\n]*\n/g, "\n\n") };
+    const body = await readBody(box, message);
+    if (!body) return { ...identity, status: "failed" };
     const to = [...new Set([...(envelope?.to ?? []), ...(envelope?.cc ?? [])]
       .flatMap(recipient => address(recipient)?.address ?? []))].slice(0, 100);
     return {
       ...identity, status: "found", place, from, receivedAt: date.toISOString(),
       ...(to.length ? { to } : {}),
-      text: body.text.slice(0, TEXT_LIMIT),
-      ...(body.quoted ? { quoted: body.quoted.slice(0, TEXT_LIMIT) } : {}),
-      truncated: Buffer.byteLength(raw) >= BODY_BYTES || (!plain && raw.length > HTML_TEXT_MAX) ||
-        body.text.length > TEXT_LIMIT || (body.quoted?.length ?? 0) > TEXT_LIMIT,
+      ...body,
       references: referencesOf(request, message),
     };
   });

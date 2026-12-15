@@ -18,7 +18,7 @@ async function detail(localId: string, args = direct, requestedAccount = account
   const [output, stderr, code] = await Promise.all([
     new Response(process.stdout).text(), new Response(process.stderr).text(), process.exited,
   ]);
-  expect(stderr).toBe("");
+  expect(stderr).toBe(localId === "failed" ? "desk-mail-detail: read failed\n" : "");
   expect(code).toBe(0);
   return MailDetailCommandResultSchema.parse(output);
 }
@@ -68,4 +68,11 @@ test("HTML yields inert visible paragraphs and large text is truncated", async (
   if (result.status !== "found") throw new Error("Fixture unavailable");
   expect(result.text.length).toBe(262_144);
   expect(result.truncated).toBeTrue();
+});
+
+
+test("multipart detail keeps later inline parts and chooses one readable alternative", async () => {
+  expect(await detail("mixed")).toMatchObject({ status: "found", text: "First part.\n\nLater part.", truncated: false });
+  expect(await detail("alternative")).toMatchObject({ status: "found", text: "HTML fallback.", truncated: false });
+  expect(await detail("preferred")).toMatchObject({ status: "found", text: "Plain preferred.", truncated: false });
 });
