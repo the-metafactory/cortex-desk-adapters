@@ -9,6 +9,6 @@ if [[ -e "$program" ]]; then
   echo "Refusing to overwrite an availability reader. Build a new version or use a separate qualification directory." >&2
   exit 1
 fi
-swiftc -O -o "$program" "$source_dir/availability-reader.swift" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$source_dir/AvailabilityInfo.plist"
+swiftc -O -o "$program" "$source_dir/availability/main.swift" "$source_dir/calendar-window.swift" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$source_dir/AvailabilityInfo.plist"
 codesign --force --sign - --identifier org.cortex.desk-calendar-availability-v1 --entitlements "$source_dir/entitlements.plist" "$program"
 echo "built $program"

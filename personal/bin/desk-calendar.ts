@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { dedupe, fromExchange, fromMac, type ExchangeEvent, type MacEvent } from "../src/calendar";
 import type { DeskSourceOutput } from "../../src/contract";
-import { fromRawExchange } from "../src/calendar-availability";
+import { exchangeDays, fromRawExchange, requestedWindow } from "../src/calendar-availability";
 
 const { values } = parseArgs({
   options: {
@@ -29,11 +29,13 @@ async function ical(args: string[]): Promise<string> {
   return out;
 }
 
-const days = values.days ?? "5";
+const window = requestedWindow(process.env);
+if (window && !(values.exchange && values.availability)) throw new Error("Calendar intervals require Exchange availability mode.");
+const days = window ? String(exchangeDays(window)) : values.days ?? "5";
 let output: DeskSourceOutput;
 if (values.exchange) {
   if (values.availability) {
-    output = fromRawExchange(JSON.parse(await ical(["exchange", "availability-raw", "--next", days])));
+    output = fromRawExchange(JSON.parse(await ical(["exchange", "availability-raw", "--next", days])), window);
   } else {
   const body = JSON.parse(await ical(["exchange", "list", "--next", days, "--compact", "--format", "json"])) as { events: ExchangeEvent[] };
   output = { capabilities: ["calendar"], events: dedupe(body.events.map(fromExchange)) };

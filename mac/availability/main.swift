@@ -63,6 +63,11 @@ while let argument = arguments.next() {
 }
 if statusOnly && requestAccess { fail("Use --status or --request-access, not both.") }
 
+guard let window = try? CalendarWindow(environment: ProcessInfo.processInfo.environment, days: days) else {
+  fail("Expected a paired, increasing UTC calendar interval of at most 60 days.")
+}
+if window.targeted && (statusOnly || requestAccess) { fail("Calendar intervals support reads only.") }
+
 if statusOnly {
   let status = EKEventStore.authorizationStatus(for: .event)
   printJSON(["reader": "desk-calendar-availability-v1", "authorizationStatus": status.rawValue, "fullAccess": status == .fullAccess, "requestedAccess": false])
@@ -90,10 +95,9 @@ let allCalendars = store.calendars(for: .event)
 let known = Set(allCalendars.map(\.title))
 guard included.subtracting(known).isEmpty && excluded.subtracting(known).isEmpty else { fail("A selected calendar name is not available.", code: 4) }
 let calendars = allCalendars.filter { (included.isEmpty || included.contains($0.title)) && !excluded.contains($0.title) }
-let start = Calendar.current.startOfDay(for: Date())
-guard let end = Calendar.current.date(byAdding: .day, value: days, to: start) else { fail("The calendar query window is invalid.") }
-let formatter = ISO8601DateFormatter()
-formatter.formatOptions = [.withInternetDateTime]
+let start = window.start
+let end = window.end
+let formatter = window.formatter
 
 func availability(_ event: EKEvent) -> [String: String] {
   let status: String
@@ -120,8 +124,12 @@ for event in found {
     complete = false
     continue
   }
+  if window.targeted && !window.overlaps(eventStart, eventEnd) { continue }
+  if window.targeted && (!window.canRepresent(eventStart) || !window.canRepresent(eventEnd)) {
+    complete = false
+  }
   let calendarId = event.calendar.calendarIdentifier
-  let id = "\(calendarId)|\(event.calendarItemIdentifier)|\(formatter.string(from: eventStart))"
+  let id = "\(calendarId)|\(event.calendarItemIdentifier)|\(window.occurrenceKey(eventStart))"
   if seen.contains(id) { continue }
   seen.insert(id)
   var value: [String: Any] = [
