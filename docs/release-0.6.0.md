@@ -1,0 +1,42 @@
+# cortex-desk-adapters v0.6.0 release target
+
+Refs #89. This version prepares `desk-mail-detail`, the on-demand reader for complete replies and referenced correspondence. Publishing the tag and updating Threva's archive checksum follow review and merge; this file does not assert that a release exists.
+
+The portable package and executable registry include `desk-mail-detail`. Personal installations use it without `--config`, reading the existing email CLI config; portable installations supply the mail account file that `threva setup` writes. Existing source previews, status-only history commands and flags are unchanged. No calendar or mail grants change.
+
+The Cortex dependency is pinned to the commit of [v6.69.0](https://github.com/the-metafactory/cortex/releases/tag/v6.69.0), `e3a0523ce476b3e3b97090172795350462cd88e2`. Both runtime validation and TypeScript declarations come from its `./desk-sdk` export (SDK 1.26.0). The reader consumes `MailDetailCommandRequestSchema` and emits `MailDetailCommandResultSchema`; there is no copied wire contract.
+
+## Threva configuration
+
+After publication, pin **cortex-desk-adapters v0.6.0** and its matching source archive checksum. Run it with Cortex v6.69.0 or later:
+
+```yaml
+mc:
+  desk:
+    mail:
+      actions:
+        detail: [/absolute/path/to/bun, /absolute/path/to/cortex-desk-adapters/bin/desk-mail-detail.ts, --config, /absolute/path/to/mail.json]
+        timeoutSeconds: 12
+```
+
+An older Cortex or an installation without `actions.detail` retains previews and history. v0.5.0 adapters do not provide the new reader. The command uses one account-scoped connection and exact Message-ID matching, opens only Inbox, Archive and recognized Sent folders, and returns `unknown` on ambiguous matches rather than choosing a copy. No near-term date filter limits a referenced Sent lookup. Cortex owns authorized-card admission, prior-reference traversal, sender/recipient verification and read deadlines.
+
+The body cap is 256 KiB plus a one-byte clipping probe; search validation is capped at 100 candidate UIDs per folder, output references and recipients at 100 each. Encoded part size above 256 KiB conservatively sets `truncated`, even when decoding shrinks the text. Plain text is preferred to HTML, with attachments and nested messages excluded. Only definite trailing `>` quotations are separated; uncertain or HTML quotations remain inline.
+
+## Synthetic integration evidence
+
+Run on the host with:
+
+```sh
+bun test test/mail-detail.test.ts test/history.test.ts test/move.test.ts test/cortex-contract.test.ts test/check-portable.test.ts
+bunx tsc --noEmit
+bunx tsc --noEmit -p personal
+```
+
+`test/mail-detail.test.ts` launches the actual `bin/desk-mail-detail.ts` subprocess with the isolated `test/fixtures/mail-detail-imap.ts` transport. It validates stdin and stdout with schemas imported from the released SDK. It reads a reply with substantive second and third paragraphs, then makes Cortex's separate referenced-parent request and reads a Sent message dated February 2025. Both the default personal config and explicit portable config succeed with only their configured account host contacted.
+
+The same command probes substring-only IDs, duplicate exact IDs within and across folders, a different account containing the requested ID, an absent account, custom Inbox and Archive, and messages available only in excluded folders. It verifies bounded candidate handling, failed search/connection/body reads, incomplete identities, attachment and forwarded-message exclusion, reference ordering/caps, HTML conversion and clipping. An additional reader fixture covers expunging between search and fetch. Output distinguishes `missing`, `unknown` and `failed` and suppresses private diagnostics.
+
+The synthetic transport records only operations and metadata, never bodies or secrets. Assertions check read-only mailbox locks, UID-scoped operations, one bounded body download per requested message, `logger: false`, no writes or remote fetches, and no private diagnostic output. This is command-to-SDK integration with a simulated transport, not a live account probe. BODY.PEEK is provided by the existing ImapFlow download/fetch implementation; no server credentials or private messages are used. Existing source and history tests cover the unchanged lightweight list behavior.
+
+Host verification for this implementation: the focused mail/source checks passed (96 tests across nine files), and both root and personal typechecks passed. The final `bun test && bunx tsc --noEmit` passed with 537 tests passed, 18 existing macOS binary tests skipped, and zero failures. A direct synthetic CLI probe returned all three current paragraphs with the parent reference, then returned the February 2025 Sent message; both calls exited 0 with empty stderr. Independent review verified the parent-ordering and embedded-message regression corrections.

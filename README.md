@@ -17,7 +17,7 @@ Both wrap CLIs from a personal toolkit. They are examples of the contract as muc
 
 ## Two packages
 
-The root package, `cortex-desk-adapters`, holds the portable commands: `desk-ics`, `desk-imap`, `desk-ntfy`, `desk-mail-move`, `desk-mail-trash`, `desk-mail-draft`, `desk-mail-report`, `desk-mail-invite`, `desk-mail-send`, `desk-mail-dmarc`, `desk-parse`, `desk-claude-json` and `desk-calendar-create`, with the `mac/` binaries. The Bun workspace package in [`personal/`](personal), `cortex-desk-adapters-personal`, holds the commands that wrap the personal toolkit: `desk-calendar`, `desk-mail`, `desk-task`, `desk-task-close`, `desk-goal`, `desk-note-tana`, `desk-tana-login`, `desk-tana-todos`, `desk-tana-todo-check`, `desk-exchange-decline`, `desk-classify-mail` and `desk-codex-json`, with `personal-actions/` and `flows/`.
+The root package, `cortex-desk-adapters`, holds the portable commands: `desk-ics`, `desk-imap`, `desk-mail-detail`, `desk-ntfy`, `desk-mail-move`, `desk-mail-trash`, `desk-mail-draft`, `desk-mail-report`, `desk-mail-invite`, `desk-mail-send`, `desk-mail-dmarc`, `desk-parse`, `desk-claude-json` and `desk-calendar-create`, with the `mac/` binaries. The Bun workspace package in [`personal/`](personal), `cortex-desk-adapters-personal`, holds the commands that wrap the personal toolkit: `desk-calendar`, `desk-mail`, `desk-task`, `desk-task-close`, `desk-goal`, `desk-note-tana`, `desk-tana-login`, `desk-tana-todos`, `desk-tana-todo-check`, `desk-exchange-decline`, `desk-classify-mail` and `desk-codex-json`, with `personal-actions/` and `flows/`.
 
 The old paths `bin/<personal command>.ts` still run those commands. They are one-line re-exports into `personal/bin/` and stay for one release; point your stack config at `personal/bin/` meanwhile. `bun scripts/check-portable.ts` (also run by `bun test`) fails when a module reachable from a root `bin` entry imports from `personal/`.
 
@@ -193,6 +193,33 @@ mc:
         draft: [/path/to/cortex-desk-adapters/bin/desk-mail-draft.ts, --email, /path/to/email]
         timeoutSeconds: 30
 ```
+
+### Read a complete reply on demand
+
+`desk-mail-detail [--config <path>] [--mailbox INBOX]` is the reader for `mc.desk.mail.actions.detail` in Cortex v6.69.0 (Desk SDK 1.26.0). Its schemas and types come directly from that tagged Cortex release, pinned at `e3a0523ce476b3e3b97090172795350462cd88e2`. It accepts one strict request on stdin:
+
+```json
+{"action":"detail","account":"example","messageId":"reply@example.org"}
+```
+
+It prints one SDK result with the same account and bare Message-ID. `status: "found"` includes `place` (`inbox`, `archive` or `sent`), the sender address as `from`, recipient addresses as `to` (To and Cc, at most 100), the envelope date as `receivedAt`, all current paragraphs in `text`, optional trailing `quoted` text, `truncated`, and at most 100 parent `references` (closest last, including In-Reply-To). It separates only a trailing run of explicit `>` quotes, with its recognized attribution line. Interleaved answers, uncertain quotations, signatures and HTML quotations stay in `text` so feedback cannot silently disappear. HTML becomes visible plain text through the same safe converter as previews; no HTML, script, image or link is executed or fetched.
+
+Lookup is restricted to the requested account's configured Inbox, its Archive and up to three recognized Sent folders. IMAP substring search results are checked against the exact Message-ID. Multiple exact copies, including copies across folders, return `unknown` before a body is read; more than 100 search candidates in a folder also returns `unknown`. `missing` means no exact match in those folders. Incomplete identity or an unsupported body returns `unknown`; a failed connection, config, search or body read returns `failed`. These typed results exit 0. An invalid request exits 1 with a generic sentence, and no connection. Provider diagnostics and private body text are never logged.
+
+Only the selected inline plain-text part (else inline HTML) is downloaded, at most 256 KiB plus one byte to detect clipping. Attachments and embedded forwarded messages are excluded. The returned body is bounded to 256 KiB; `truncated: true` also conservatively flags a part whose encoded size exceeds that bound, since decoding can itself be capped. Folders use EXAMINE and downloads use BODY.PEEK, so mail stays unread. There is no date window: a referenced Sent message from years earlier can be read. Cortex performs the bounded parent traversal and checks the prior sender or Sent recipients and date; the adapter makes no topic guesses. List sources continue to emit their lightweight previews and never invoke this reader.
+
+For personal installations, omit `--config` to use the `email` CLI's `~/.config/email/config.json` and its existing secret resolution. For portable installations use the account file that `threva setup` writes; no personal command is needed:
+
+```yaml
+mc:
+  desk:
+    mail:
+      actions:
+        detail: [/absolute/path/to/bun, /absolute/path/to/cortex-desk-adapters/bin/desk-mail-detail.ts, --config, /absolute/path/to/mail.json]
+        timeoutSeconds: 12
+```
+
+The release target for Threva is **cortex-desk-adapters v0.6.0**, paired with Cortex v6.69.0 or later. After that adapter tag is published, Threva must pin it and its matching archive checksum before enabling this command. The tag and checksum are not published by this implementation worker. See [release and synthetic integration evidence](docs/release-0.6.0.md) (Refs #89).
 
 ### The legacy trash command
 

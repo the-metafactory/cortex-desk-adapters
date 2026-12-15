@@ -98,7 +98,7 @@ export function readMoveRequest(text: string): DeskMailMoveRequest | DeskMailRes
   throw new Refusal("This command only moves mail, moves it back to the inbox, locates it, or reads its history.");
 }
 
-export async function exactUids(box: Mailbox, messageId: string): Promise<number[]> {
+export async function exactUids(box: Pick<Mailbox, "findUids" | "messageIdOf">, messageId: string): Promise<number[]> {
   const exact: number[] = [];
   for (const uid of await box.findUids(messageId)) {
     const id = await box.messageIdOf(uid);

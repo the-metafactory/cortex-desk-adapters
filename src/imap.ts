@@ -19,6 +19,7 @@ import { mailAccountRecord } from "./mail-config";
 import type { DraftBox } from "./draft";
 import { spawnRunner } from "./run";
 import { Refusal } from "./writers";
+import type { DetailBox } from "./mail-detail";
 
 /** A Mailbox over one ImapFlow connection; the caller connects and logs out. */
 export function imapMailbox(client: ImapFlow): Mailbox {
@@ -151,6 +152,17 @@ export const withHistoryBox = <T>(account: string, work: (box: HistoryBox) => Pr
 
 /** Connects to one account from the selected mail config, runs `work` on its read-only mailbox, and always logs out. */
 export const withReadBox = <T>(account: string, work: (box: ReadBox) => Promise<T>, configPath?: string): Promise<T> => withImapClient(account, (client) => work(imapReadBox(client)), configPath);
+
+/** Detail searches use the same account connection and exact-ID lookup, with EXAMINE and BODY.PEEK throughout. */
+export const withDetailBox = <T>(account: string, work: (box: DetailBox) => Promise<T>, configPath?: string): Promise<T> => withImapClient(account, (client) => work({
+  ...imapReadBox(client),
+  findUids: async messageId => {
+    const found = await client.search({ header: { "message-id": messageId } }, { uid: true });
+    if (found === false) throw new Error("The detail search failed.");
+    return found;
+  },
+  messageIdOf: imapMailbox(client).messageIdOf,
+}), configPath);
 
 export interface MailboxOptions {
   mailbox?: string;

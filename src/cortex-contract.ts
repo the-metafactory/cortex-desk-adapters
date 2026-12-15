@@ -7,6 +7,8 @@ import type {
   MailInvitation,
   MailLink,
   MailDraftCommandRequestSchema,
+  MailDetailCommandRequestSchema,
+  MailDetailCommandResultSchema,
   MailInvitationReplyCommandRequestSchema,
   MailLocateCommandRequestSchema,
   MailMoveCommandRequestSchema,
@@ -20,6 +22,8 @@ import type {
 } from "@the-metafactory/cortex/desk-sdk";
 
 export {
+  MailDetailCommandRequestSchema,
+  MailDetailCommandResultSchema,
   MailDraftCommandRequestSchema,
   MailInvitationReplyCommandRequestSchema,
   MailLocateCommandRequestSchema,
@@ -61,5 +65,7 @@ export type DeskMailMoveRequest = z.infer<typeof MailMoveCommandRequestSchema>;
 export type DeskMailRestoreRequest = z.infer<typeof MailRestoreCommandRequestSchema>;
 export type DeskMailLocateRequest = z.infer<typeof MailLocateCommandRequestSchema>;
 export type DeskMailDraftRequest = z.infer<typeof MailDraftCommandRequestSchema>;
+export type DeskMailDetailRequest = z.infer<typeof MailDetailCommandRequestSchema>;
+export type DeskMailDetailResult = z.output<typeof MailDetailCommandResultSchema>;
 export type DeskMailReportRequest = z.infer<typeof MailReportCommandRequestSchema> & { to: string };
 export type DeskInviteReplyRequest = z.infer<typeof MailInvitationReplyCommandRequestSchema>;

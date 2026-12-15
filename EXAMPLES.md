@@ -69,6 +69,18 @@ With `--config`, no secret sits in an environment variable. An account the file 
 
 The account label identifies this source. It does not configure the personal `email` CLI or its trash and draft writers. Configure compatible action commands separately before enabling mail writes.
 
+## Read a complete mail reply
+
+With Cortex v6.69.0 or later, set `mc.desk.mail.actions.detail` to:
+
+```yaml
+detail: [/absolute/path/to/bun, /absolute/path/to/cortex-desk-adapters/bin/desk-mail-detail.ts, --config, /absolute/path/to/mail.json]
+```
+
+Use the same account file that `threva setup` writes and the same account labels as `desk-imap`. The command reads `{ "action": "detail", "account": "personal", "messageId": "reply@example.org" }` from stdin. It looks up only that exact Message-ID in the account's Inbox, Archive and Sent, including older Sent messages referenced by the reply. It returns complete current paragraphs separately from definite trailing quotes, with explicit `truncated` and unavailable statuses. Reads use EXAMINE and BODY.PEEK; no remote content is fetched and no message is marked read. Listing mail does not invoke this reader.
+
+Threva's adapter release target is **v0.6.0**. Pin that published tag with its matching archive checksum; the older v0.5.0 package does not include this command. [Release notes](docs/release-0.6.0.md) record the synthetic integration evidence (Refs #89).
+
 ## Push through ntfy
 
 Subscribe to a topic in your ntfy client, then configure the command transport:

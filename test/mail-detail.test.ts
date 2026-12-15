@@ -1,0 +1,220 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { MailDetailCommandRequestSchema, MailDetailCommandResultSchema } from "@the-metafactory/cortex/desk-sdk";
+import { DETAIL_BYTES, detailOf, detailText, readDetailRequest } from "../src/mail-detail";
+import type { DetailBox } from "../src/mail-detail";
+
+const ID = "reply@example.test";
+const PARENT = "parent@example.test";
+const BODY = "Thank you.\n\nThe second section needs a measured estimate.\n\nThird paragraph: please revise it.\n\nOn Monday Ada wrote:\n> What do you think?";
+const request = (messageId = ID, account = "work") => MailDetailCommandRequestSchema.parse({ action: "detail", account, messageId });
+
+describe("complete reply text", () => {
+  it("preserves every current paragraph and separates only a definite trailing quote", () => {
+    expect(detailText(BODY)).toEqual({
+      text: "Thank you.\n\nThe second section needs a measured estimate.\n\nThird paragraph: please revise it.",
+      quoted: "On Monday Ada wrote:\n> What do you think?",
+    });
+  });
+  it("retains interleaved answers, uncertain attributions, forwarded headers and signatures", () => {
+    for (const text of ["A reply.\n\n> Question\nMy inline answer.", "A reply.\n\nOn Monday Ada wrote:\nUncertain quote.", "From: Ada\n\nCurrent text.\n-- \nSignature"]) {
+      expect(detailText(text)).toEqual({ text });
+    }
+  });
+  it("normalizes line endings and strips control characters without flattening paragraphs", () => {
+    expect(detailText("One.\r\n\r\nTwo.\0\x1b")).toEqual({ text: "One.\n\nTwo." });
+  });
+  it("accepts only the released strict request shape before any connection", () => {
+    expect(readDetailRequest(JSON.stringify(request()))).toEqual(request());
+    for (const value of ["{", "null", JSON.stringify({ ...request(), extra: true }), JSON.stringify(request()).replace(ID, `<${ID}>`), JSON.stringify({ ...request(), action: "history" }), JSON.stringify({ ...request(), account: "work\nother" })]) {
+      expect(() => readDetailRequest(value)).toThrow();
+    }
+  });
+});
+
+interface Message {
+  uid: number;
+  id: string;
+  body: string;
+  headers?: string;
+  html?: boolean;
+  from?: string;
+  date?: string;
+  noDate?: boolean;
+  structure?: unknown;
+  partBodies?: Record<string, string>;
+}
+type Mailboxes = Record<string, Message[]>;
+const mail = (overrides: Partial<Message> = {}): Message => ({ uid: 7, id: `<${ID}>`, body: BODY, ...overrides });
+let dir: string;
+afterEach(async () => { if (dir) await rm(dir, { recursive: true, force: true }); });
+
+async function setup(boxes: Mailboxes, extras: Record<string, unknown> = {}) {
+  if (dir) await rm(dir, { recursive: true, force: true });
+  dir = await mkdtemp(join(tmpdir(), "desk-detail-"));
+  await mkdir(join(dir, ".config", "email"), { recursive: true });
+  const account = (host: string) => ({ imap: { enabled: true, host, port: 993, tls: true, auth: { user: "fixture@example.test", pass: "synthetic-secret" } } });
+  await writeFile(join(dir, ".config", "email", "config.json"), JSON.stringify({ accounts: { work: account("personal.example.test") } }));
+  await writeFile(join(dir, "portable.json"), JSON.stringify({ accounts: { work: account("portable.example.test"), other: account("other.example.test") } }));
+  await writeFile(join(dir, "fixture.json"), JSON.stringify({ accounts: { "personal.example.test": boxes, "portable.example.test": boxes, "other.example.test": { INBOX: [mail({ body: "Other account secret." })] } }, ...extras }));
+}
+
+async function command(input: unknown = request(), args: string[] = []) {
+  const child = Bun.spawn([process.execPath, "--preload", join(import.meta.dir, "fixtures/mail-detail-imap.ts"), join(import.meta.dir, "../bin/desk-mail-detail.ts"), ...args], {
+    env: { HOME: dir, PATH: "/usr/bin:/bin", DETAIL_FIXTURE: join(dir, "fixture.json"), DETAIL_LOG: join(dir, "events.jsonl") },
+    stdin: new TextEncoder().encode(JSON.stringify(input)), stdout: "pipe", stderr: "pipe",
+  });
+  const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  return { code, stdout, stderr, result: stdout ? MailDetailCommandResultSchema.parse(stdout) : undefined };
+}
+async function events(): Promise<{ event: string; value: any }[]> {
+  return (await readFile(join(dir, "events.jsonl"), "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
+}
+
+describe("released mail detail command with synthetic IMAP", () => {
+  for (const portable of [false, true]) {
+    it(`reads the full current reply and referenced older Sent through ${portable ? "--config" : "the personal email config"}`, async () => {
+      await setup({ INBOX: [mail({ headers: `References: <older@example.test>\r\n <${PARENT}>\r\nIn-Reply-To: <${PARENT}>\r\n` })], "Sent Items": [mail({ uid: 10, id: `<${PARENT}>`, from: "fixture@example.test", date: "2025-02-10T09:00:00Z", body: "An earlier question.\n\nPlease measure the cost." })] });
+      const args = portable ? ["--config", join(dir, "portable.json")] : [];
+      const current = await command(request(), args);
+      expect(current).toMatchObject({ code: 0, stderr: "", result: { account: "work", messageId: ID, status: "found", place: "inbox", truncated: false, references: ["older@example.test", PARENT], ...detailText(BODY) } });
+      // This is Cortex's traversal: ask for the direct reference, never a subject/date search.
+      const prior = await command(request(PARENT), args);
+      expect(prior.result).toMatchObject({ status: "found", place: "sent", from: "fixture@example.test", to: ["sender@example.test"], receivedAt: "2025-02-10T09:00:00.000Z", text: "An earlier question.\n\nPlease measure the cost." });
+      const log = await events();
+      expect(log.filter(e => e.event === "account").map(e => e.value)).toEqual(Array(2).fill({ host: portable ? "portable.example.test" : "personal.example.test", user: "fixture@example.test", logger: false }));
+      expect(log.filter(e => e.event === "open").every(e => e.value.options.readOnly === true)).toBe(true);
+      expect(log.filter(e => e.event === "search").every(e => Object.keys(e.value.query).join() === "header" && e.value.options.uid === true)).toBe(true);
+      expect(log.filter(e => e.event === "download").every(e => e.value.options.uid && e.value.options.maxBytes === DETAIL_BYTES + 1)).toBe(true);
+      expect(log.filter(e => e.event === "download")).toHaveLength(2);
+      expect(log.filter(e => e.event === "write" || e.event === "remote")).toEqual([]);
+      expect(JSON.stringify(log)).not.toContain("measured estimate");
+      expect(JSON.stringify(log)).not.toContain("synthetic-secret");
+    });
+  }
+
+  it("rejects substring matches and preserves account boundaries", async () => {
+    await setup({ INBOX: [mail({ id: `<prefix-${ID}>` })] });
+    const out = await command(request(), ["--config", join(dir, "portable.json")]);
+    expect(out.result).toEqual({ account: "work", messageId: ID, status: "missing" });
+    expect(out.stdout).not.toContain("Other account secret");
+    expect((await events()).filter(e => e.event === "download")).toEqual([]);
+    expect((await command(request(ID, "absent"), ["--config", join(dir, "portable.json")])).result).toMatchObject({ status: "failed", account: "absent" });
+    expect((await events()).filter(e => e.event === "account")).toHaveLength(1);
+  });
+
+  const ambiguous: Mailboxes[] = [{ INBOX: [mail(), mail({ uid: 8 })] }, { INBOX: [mail()], Archive: [mail()] }];
+  for (const boxes of ambiguous) {
+    it("returns unknown for ambiguous exact matches without downloading either body", async () => {
+      await setup(boxes);
+      expect((await command()).result).toEqual({ account: "work", messageId: ID, status: "unknown" });
+      expect((await events()).filter(e => e.event === "download")).toEqual([]);
+    });
+  }
+
+  it("reads Archive and a custom Inbox but never Junk, Trash or arbitrary folders", async () => {
+    await setup({ Archive: [mail()] });
+    expect((await command()).result).toMatchObject({ status: "found", place: "archive" });
+    await setup({ CustomInbox: [mail()] });
+    expect((await command(request(), ["--mailbox", "CustomInbox"])).result).toMatchObject({ status: "found", place: "inbox" });
+    await setup({ Junk: [mail()], Trash: [mail()], Elsewhere: [mail()] });
+    expect((await command()).result).toMatchObject({ status: "missing" });
+    expect((await events()).filter(e => e.event === "open").some(e => ["Junk", "Trash", "Elsewhere"].includes(e.value.path))).toBe(false);
+  });
+
+  it("renders HTML as visible text without scripts, hidden content or fetching remote images", async () => {
+    await setup({ INBOX: [mail({ html: true, body: '<head><title>hidden</title></head><p>Thank you.</p><p>The second &amp; third paragraphs matter.</p><p>Third.</p><script>private script</script><div hidden>private hidden text</div><style>private style</style><img src="https://remote.example.test/pixel"><blockquote><p>Uncertain old text.</p></blockquote>' })] });
+    const out = await command();
+    expect(out.result).toMatchObject({ status: "found", text: expect.stringContaining("The second & third paragraphs matter."), truncated: false });
+    expect(out.result).not.toHaveProperty("quoted");
+    expect(out.stdout).toContain("Uncertain old text.");
+    expect(out.stdout).not.toContain("private");
+    expect(out.stdout).not.toContain("https://");
+    expect((await events()).filter(e => e.event === "remote")).toEqual([]);
+  });
+
+  it("does not choose text attachments over the body", async () => {
+    await setup({ INBOX: [mail({ body: "<p>Visible body.</p><p>Later paragraph.</p>", structure: { type: "multipart/mixed", childNodes: [{ type: "text/plain", part: "1", disposition: "attachment" }, { type: "text/html", part: "2" }] } })] });
+    expect((await command()).result).toMatchObject({ text: "Visible body.\n\nLater paragraph." });
+    expect((await events()).find(e => e.event === "download")?.value.part).toBe("2");
+  });
+
+  it("does not substitute an embedded forwarded message for the current HTML reply", async () => {
+    await setup({ INBOX: [mail({
+      body: "unused", partBodies: { "1.1": "An old embedded message.", "2": "<p>The current reply.</p><p>Later feedback matters.</p>" },
+      structure: { type: "multipart/mixed", childNodes: [
+        { type: "message/rfc822", childNodes: [{ type: "text/plain", part: "1.1" }] },
+        { type: "text/html", part: "2" },
+      ] },
+    })] });
+    expect((await command()).result).toMatchObject({ text: "The current reply.\n\nLater feedback matters." });
+    expect((await events()).find(e => e.event === "download")?.value.part).toBe("2");
+  });
+
+  for (const html of [false, true]) {
+    it(`flags a bounded ${html ? "HTML" : "plain text"} read explicitly`, async () => {
+      await setup({ INBOX: [mail({ html, body: (html ? "<p>" : "") + "é".repeat(DETAIL_BYTES) })] });
+      const out = await command();
+      expect(out.result).toMatchObject({ status: "found", truncated: true });
+      if (out.result?.status === "found") expect(out.result.text.length).toBeLessThanOrEqual(262144);
+      expect((await events()).filter(e => e.event === "download")).toHaveLength(1);
+    });
+  }
+
+  for (const fail of ["connect", "search", "body"]) {
+    it(`distinguishes failed ${fail} from missing mail without leaking diagnostics`, async () => {
+      await setup({ INBOX: [mail()] }, { fail });
+      const out = await command();
+      expect(out).toMatchObject({ code: 0, stderr: "", result: { status: "failed", account: "work", messageId: ID } });
+      expect(out.stdout).not.toContain("private");
+    });
+  }
+
+  it("returns unknown for unreadable identity or unsupported bodies and bounds header candidates", async () => {
+    for (const message of [mail({ noDate: true }), mail({ structure: { type: "application/pdf" } })]) {
+      await setup({ INBOX: [message] });
+      expect((await command()).result).toMatchObject({ status: "unknown" });
+      expect((await events()).filter(e => e.event === "download")).toEqual([]);
+    }
+    await setup({ INBOX: Array.from({ length: 101 }, (_, uid) => mail({ uid, id: `<prefix${uid}-${ID}>` })) });
+    expect((await command()).result).toMatchObject({ status: "unknown" });
+    expect((await events()).filter(e => e.event === "fetch")).toEqual([]);
+  });
+
+  it("bounds references to the closest 100 and retains exact parent IDs", async () => {
+    const ids = Array.from({ length: 110 }, (_, index) => `ref${index}@example.test`);
+    await setup({ INBOX: [mail({ headers: `References: <${PARENT}> ${ids.map(id => `<${id}>`).join(" ")}\r\nIn-Reply-To: <${PARENT}>` })] });
+    expect((await command()).result).toMatchObject({ references: [...ids.slice(-99), PARENT] });
+  });
+
+  it("rejects malformed requests before connecting and prints only a generic error", async () => {
+    await setup({ INBOX: [mail()] });
+    const out = await command({ ...request(), messageId: `<${ID}>` });
+    expect(out).toMatchObject({ code: 1, stdout: "", stderr: "The mail detail request could not be read.\n" });
+    expect(await events()).toEqual([]);
+  });
+});
+
+it("treats a message expunged between search and body fetch as missing", async () => {
+  const box: DetailBox = {
+    folders: async () => [], inFolder: async (_path, work) => work(),
+    search: async () => [], findUids: async () => [7], messageIdOf: async () => `<${ID}>`,
+    fetch: async () => [], text: async () => { throw new Error("No body should be read."); },
+  };
+  expect(await detailOf(request(), box)).toEqual({ account: "work", messageId: ID, status: "missing" });
+});
+
+it("refuses a changed UID or Message-ID after reopening before downloading a body", async () => {
+  for (const message of [{ uid: 8, envelope: { messageId: `<${ID}>` } }, { uid: 7, envelope: { messageId: "<different@example.test>" } }]) {
+    let downloaded = false;
+    const box: DetailBox = {
+      folders: async () => [], inFolder: async (_path, work) => work(),
+      search: async () => [], findUids: async () => [7], messageIdOf: async () => `<${ID}>`,
+      fetch: async () => [message], text: async () => { downloaded = true; return "Private body."; },
+    };
+    expect(await detailOf(request(), box)).toEqual({ account: "work", messageId: ID, status: "unknown" });
+    expect(downloaded).toBe(false);
+  }
+});
