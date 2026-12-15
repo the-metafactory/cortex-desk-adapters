@@ -379,3 +379,40 @@ bun install
 bun test
 bunx tsc --noEmit
 ```
+
+## On-demand IMAP reply details
+
+Adapter v0.6.0 provides `desk-mail-detail` for Cortex v6.69.0 or newer
+(Desk API 2.21.0, Desk SDK 1.26.0). Set it as a mail action alongside your
+existing sources and actions. For the personal `desk-mail` source, the
+command reads the same account configuration as the `email` CLI. Pass
+`--account` once per account allowed to serve detail.
+
+```yaml
+mc:
+  desk:
+    mail:
+      actions:
+        detail: [/path/to/cortex-desk-adapters/bin/desk-mail-detail.ts, --account, work, --account, personal]
+```
+
+For portable `desk-imap`, pass the same `--account` and `--config` as the
+source. For a source configured directly, pass the source's `--host`,
+`--user`, optional `--port`, `--starttls`, and `--password-env`, with one
+explicit `--account` matching the account label in the source (default
+`mail`). Pass `--mailbox` for a custom portable source folder. The command
+also searches that account's Inbox, Archive and Sent folders.
+
+The reader checks the full Message-ID before downloading any text and
+withholds ambiguous matches. It opens folders read-only and uses
+`BODY.PEEK`. It returns plain text, preserves paragraphs, and separates
+a clear trailing plain-text quote. HTML is converted to visible text
+locally, with uncertain quotes inline. Text beyond 262,144 characters
+per field or a 1 MiB decoded body download is truncated. No remote HTML
+resources are fetched. List sources keep their existing preview limits.
+
+Run the synthetic command tests with `bun test test/mail-detail.test.ts`.
+The fixture preload at `test/fixtures/imap-detail.ts` can drive both
+`desk-imap` and `desk-mail-detail` with account `fixture`, host
+`fixture.example.test`, user `fixture@example.test`, and
+`DESK_IMAP_PASSWORD=fixture-only` without contacting a mail server.
