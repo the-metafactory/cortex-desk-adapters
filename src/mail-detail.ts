@@ -44,11 +44,39 @@ interface BodyPart {
   childNodes?: BodyPart[];
 }
 
-/** Do not descend into attached messages or choose a text attachment as the message body. */
 function parts(node: BodyPart | undefined): BodyPart[] {
   if (!node || node.type?.toLowerCase().startsWith("message/") || node.disposition?.toLowerCase() === "attachment" || node.dispositionParameters?.filename || node.parameters?.name) return [];
-  if (node.childNodes?.length) return node.childNodes.flatMap(parts);
-  return [node];
+  if (node.childNodes?.length) {
+    const children = node.childNodes.map(parts);
+    if (node.type?.toLowerCase() === "multipart/alternative") {
+      return children.find(branch => branch.some(part => part.type?.toLowerCase() === "text/plain"))
+        ?? children.find(branch => branch.length > 0) ?? [];
+    }
+    return children.flat();
+  }
+  return ["text/plain", "text/html"].includes(node.type?.toLowerCase() ?? "") ? [node] : [];
+}
+
+async function readParts(uid: number, selected: BodyPart[], box: DetailBox) {
+  const chunks: string[] = [];
+  let used = 0;
+  let truncated = false;
+  for (const part of selected) {
+    const separatorBytes = chunks.length ? 2 : 0;
+    const remaining = DETAIL_BYTES - used - separatorBytes;
+    if (remaining <= 0) {
+      truncated = true;
+      break;
+    }
+    const bytes = Buffer.from(await box.text(uid, part.part ?? "1", remaining + 1));
+    // Encoded size can overestimate decoded size; flag a possibly clipped decoder too.
+    truncated ||= bytes.length > remaining || (part.size ?? 0) > remaining;
+    used += Math.min(bytes.length, remaining) + separatorBytes;
+    const bounded = new TextDecoder().decode(bytes.subarray(0, remaining), { stream: true });
+    chunks.push((part.type?.toLowerCase() === "text/html"
+      ? htmlText(bounded).replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, "\n\n") : bounded).trim());
+  }
+  return { ...detailText(chunks.join("\n\n")), truncated };
 }
 
 function referencesOf(raw: string): string[] {
@@ -93,19 +121,12 @@ export async function detailOf(req: DeskMailDetailRequest, box: DetailBox, inbox
       const envelope = message.envelope;
       const from = address(envelope?.from?.[0]);
       const available = parts(message.bodyStructure as BodyPart | undefined);
-      const plain = available.find(part => part.type?.toLowerCase() === "text/plain");
-      const part = plain ?? available.find(part => part.type?.toLowerCase() === "text/html");
-      if (!from || !envelope?.date || !part) return { ...target, status: "unknown" };
-      const body = await box.text(only.uid, part.part ?? "1", DETAIL_BYTES + 1);
-      const bytes = Buffer.from(body);
-      // Encoded size can overestimate decoded size; conservatively flag a possibly clipped decoder too.
-      const truncated = bytes.length > DETAIL_BYTES || (part.size ?? 0) > DETAIL_BYTES;
-      const bounded = bytes.subarray(0, DETAIL_BYTES).toString("utf8");
-      const text = detailText(plain ? bounded : htmlText(bounded).replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, "\n\n"));
+      if (!from || !envelope?.date || !available.length) return { ...target, status: "unknown" };
+      const text = await readParts(only.uid, available, box);
       const result = MailDetailCommandResultSchema.safeParse({
         ...target, status: "found", place: only.place, from: from.address,
         to: [...new Set([...(envelope.to ?? []), ...(envelope.cc ?? [])].flatMap(value => address(value)?.address ?? []))].slice(0, 100),
-        receivedAt: envelope.date.toISOString(), ...text, truncated,
+        receivedAt: envelope.date.toISOString(), ...text,
         references: referencesOf(message.headers?.toString("utf8") ?? ""),
       });
       return result.success ? result.data : { ...target, status: "unknown" };

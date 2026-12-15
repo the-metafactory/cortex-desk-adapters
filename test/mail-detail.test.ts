@@ -153,6 +153,124 @@ describe("released mail detail command with synthetic IMAP", () => {
     expect((await events()).find(e => e.event === "download")?.value.part).toBe("2");
   });
 
+  for (const portable of [false, true]) {
+    it(`preserves inline text around an image and the final quote with ${portable ? "portable" : "personal"} config`, async () => {
+      await setup({ INBOX: [mail({
+        body: "unused", partBodies: {
+          "1": "First paragraph.\n\n> An inline question",
+          "3": "Second paragraph answers it.\n\nThird paragraph.\n\n> Old trailing text",
+        },
+        structure: { type: "multipart/mixed", childNodes: [
+          { type: "text/plain", part: "1" }, { type: "image/png", part: "2" }, { type: "text/plain", part: "3" },
+        ] },
+      })] });
+      expect((await command(request(), portable ? ["--config", join(dir, "portable.json")] : [])).result).toMatchObject({
+        status: "found", truncated: false,
+        text: "First paragraph.\n\n> An inline question\n\nSecond paragraph answers it.\n\nThird paragraph.",
+        quoted: "> Old trailing text",
+      });
+      expect((await events()).filter(e => e.event === "download").map(e => e.value.part)).toEqual(["1", "3"]);
+    });
+  }
+
+  it("keeps an HTML body and its separate plain-text footer", async () => {
+    await setup({ INBOX: [mail({
+      body: "unused", partBodies: {
+        "1": '<p>First paragraph.</p><p>Second paragraph.</p><script>private script</script><img src="https://remote.example.test/pixel">',
+        "2": "List footer.",
+      },
+      structure: { type: "multipart/mixed", childNodes: [
+        { type: "text/html", part: "1" }, { type: "text/plain", part: "2" },
+      ] },
+    })] });
+    expect((await command()).result).toMatchObject({
+      status: "found", truncated: false, text: "First paragraph.\n\nSecond paragraph.\n\nList footer.",
+    });
+    expect((await events()).filter(e => e.event === "remote" || e.event === "write")).toEqual([]);
+  });
+
+  it("chooses alternatives locally while retaining surrounding mixed and related text", async () => {
+    await setup({ INBOX: [mail({
+      body: "unused", partBodies: {
+        "1": "<p>Opening HTML.</p>", "2.1": "Plain alternative.", "2.2.1": "<p>Duplicate HTML.</p>",
+        "3.1.1": "<p>HTML-only alternative.</p>", "4": "Footer.",
+      },
+      structure: { type: "multipart/mixed", childNodes: [
+        { type: "text/html", part: "1" },
+        { type: "multipart/alternative", childNodes: [
+          { type: "text/plain", part: "2.1" },
+          { type: "multipart/related", childNodes: [{ type: "text/html", part: "2.2.1" }, { type: "image/png", part: "2.2.2" }] },
+        ] },
+        { type: "multipart/alternative", childNodes: [
+          { type: "multipart/related", childNodes: [{ type: "text/html", part: "3.1.1" }, { type: "image/png", part: "3.1.2" }] },
+          { type: "text/plain", part: "3.2", disposition: "attachment" },
+        ] },
+        { type: "text/plain", part: "4" },
+      ] },
+    })] });
+    expect((await command()).result).toMatchObject({
+      status: "found", truncated: false,
+      text: "Opening HTML.\n\nPlain alternative.\n\nHTML-only alternative.\n\nFooter.",
+    });
+    expect((await events()).filter(e => e.event === "download").map(e => e.value.part)).toEqual(["1", "2.1", "3.1.1", "4"]);
+  });
+
+  for (const remaining of [0, 2, 8]) {
+    it(`flags a later inline text part clipped or skipped with ${remaining} bytes left`, async () => {
+      const first = "a".repeat(DETAIL_BYTES - remaining);
+      await setup({ INBOX: [mail({
+        body: "unused", partBodies: { "1": first, "2": "Later feedback." },
+        structure: { type: "multipart/mixed", childNodes: [
+          { type: "text/plain", part: "1" }, { type: "text/plain", part: "2" },
+        ] },
+      })] });
+      const result = (await command()).result;
+      expect(result).toMatchObject({ status: "found", truncated: true });
+      if (result?.status === "found") {
+        expect(result.text).toBe(remaining > 2 ? (first + "\n\nLater feedback.".slice(0, remaining)).trimEnd() : first);
+        expect(Buffer.byteLength(result.text)).toBeLessThanOrEqual(DETAIL_BYTES);
+      }
+      const downloads = (await events()).filter(e => e.event === "download");
+      expect(downloads).toHaveLength(remaining > 2 ? 2 : 1);
+      if (remaining > 2) expect(downloads[1]!.value.options.maxBytes).toBe(remaining - 2 + 1);
+    });
+  }
+
+  it("does not flag complete multipart text exactly at the shared cap", async () => {
+    const first = "a".repeat(DETAIL_BYTES - 8);
+    await setup({ INBOX: [mail({
+      body: "unused", partBodies: { "1": first, "2": "Footer" },
+      structure: { type: "multipart/mixed", childNodes: [
+        { type: "text/plain", part: "1" }, { type: "text/plain", part: "2" },
+      ] },
+    })] });
+    expect((await command()).result).toMatchObject({ status: "found", truncated: false, text: first + "\n\nFooter" });
+  });
+
+  it("clips a later UTF-8 part without exceeding the shared byte cap", async () => {
+    const first = "a".repeat(DETAIL_BYTES - 5);
+    await setup({ INBOX: [mail({
+      body: "unused", partBodies: { "1": first, "2": "ééé" },
+      structure: { type: "multipart/mixed", childNodes: [
+        { type: "text/plain", part: "1" }, { type: "text/plain", part: "2" },
+      ] },
+    })] });
+    const result = (await command()).result;
+    expect(result).toMatchObject({ status: "found", truncated: true, text: first + "\n\né" });
+    if (result?.status === "found") expect(Buffer.byteLength(result.text)).toBeLessThanOrEqual(DETAIL_BYTES);
+  });
+
+  it("flags encoded part size against the remaining shared budget", async () => {
+    const first = "a".repeat(DETAIL_BYTES - 10);
+    await setup({ INBOX: [mail({
+      body: "unused", partBodies: { "1": first, "2": "Footer" },
+      structure: { type: "multipart/mixed", childNodes: [
+        { type: "text/plain", part: "1" }, { type: "text/plain", part: "2", size: 9 },
+      ] },
+    })] });
+    expect((await command()).result).toMatchObject({ status: "found", truncated: true, text: first + "\n\nFooter" });
+  });
+
   for (const html of [false, true]) {
     it(`flags a bounded ${html ? "HTML" : "plain text"} read explicitly`, async () => {
       await setup({ INBOX: [mail({ html, body: (html ? "<p>" : "") + "é".repeat(DETAIL_BYTES) })] });
