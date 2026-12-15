@@ -136,7 +136,7 @@ const viaImap = (box: ReadBox, warn?: (line: string) => void): Promise<DeskSourc
   readItems(box, { account: "work", mailbox: "INBOX", limit: 30, self: SELF, invite: { days: 14, scan: 200, limit: 10 }, now: NOW, ...(warn ? { warn } : {}) });
 
 describe("desk-imap prints what desk-mail prints", () => {
-  test("every original opens by Message-ID with the same account and read state", async () => {
+  test("emits the same Message-ID URLs, accounts and read states", async () => {
     const personal = await viaDeskMail(fixtureBox().box);
     const portable = await viaImap(fixtureBox().box);
     const originals = (items: DeskSourceMail[]) => new Map(items.map(({ id, url, account, unread }) => [id, { url, account, unread }]));

@@ -1,3 +1,4 @@
+import { stripMessageIdBrackets } from "./apple-mail-url";
 import type { DeskMailLocateRequest, DeskMailMoveRequest, DeskMailRestoreRequest, DeskMoveTarget } from "./cortex-contract";
 import type { DeskMailLocateResult, DeskMailMoveResult } from "./contract";
 import type { DeskMailHistoryRequest } from "./history";
@@ -32,7 +33,7 @@ const TARGETS: Record<DeskMoveTarget, { flag: string; names: string[]; label: st
 const MESSAGE_ID = /^[^\s<>]{1,512}$/;
 const ACCOUNT = /^[\w.-]{1,64}$/;
 
-export const bareMessageId = (id: string): string => id.trim().replace(/^<|>$/g, "");
+export const bareMessageId = (id: string): string => stripMessageIdBrackets(id.trim());
 
 const isTarget = (v: unknown): v is DeskMoveTarget => MOVE_TARGETS.includes(v as DeskMoveTarget);
 

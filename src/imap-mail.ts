@@ -1,6 +1,7 @@
 import { portableAppleMailUrl } from "./apple-mail-url";
 import type { DeskSourceMail } from "./cortex-contract";
 import { imapAccount } from "./imap-account";
+import { bareMessageId } from "./move";
 import type { MailConfigReader } from "./mail-config";
 import { spawnRunner, type Runner } from "./run";
 import { Refusal } from "./writers";
@@ -97,7 +98,7 @@ export function toDeskMail(envelope: ListedEnvelope, account: string, paragraph:
   const sender = envelope.from?.[0];
   const address = sender?.address?.trim().toLowerCase();
   const raw = envelope.messageId ?? "";
-  const id = raw.trim().replace(/^<|>$/g, "");
+  const id = bareMessageId(raw);
   if (!address || !id) return null;
   const name = sender?.name?.trim();
   const url = portableAppleMailUrl(raw);

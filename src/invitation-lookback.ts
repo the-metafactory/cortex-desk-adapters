@@ -28,8 +28,10 @@ export interface LookbackCandidate {
   invitation: DeskMailInvitation;
 }
 
+type MessageUrl = (rawMessageId: string) => string | undefined;
+
 /** One INBOX mail read only for its invitation, as a Desk mail item; null without a Message-ID, a sender or a date. */
-export function lookbackMail(c: LookbackCandidate, account: string, urlForId: (id: string) => string | undefined = (raw) => appleMailUrl(bareMessageId(raw))): DeskSourceMail | null {
+export function lookbackMail(c: LookbackCandidate, account: string, urlForId: MessageUrl = (raw) => appleMailUrl(bareMessageId(raw))): DeskSourceMail | null {
   const rawId = c.envelope.messageId ?? "";
   const id = bareMessageId(rawId);
   const from = address(c.envelope.from?.[0]);
@@ -53,7 +55,7 @@ export function lookbackMail(c: LookbackCandidate, account: string, urlForId: (i
  * The look-back mails to add: open invitations only, not already listed (by Message-ID), newest first, at most `limit`.
  * No other mail is added, so read mail without an open invitation never comes back.
  */
-export function lookbackItems(candidates: readonly LookbackCandidate[], input: { account: string; listed: ReadonlySet<string>; replies: Replies; now: number; limit: number; urlForId?: (id: string) => string | undefined }): { uid: number; mail: DeskSourceMail }[] {
+export function lookbackItems(candidates: readonly LookbackCandidate[], input: { account: string; listed: ReadonlySet<string>; replies: Replies; now: number; limit: number; urlForId?: MessageUrl }): { uid: number; mail: DeskSourceMail }[] {
   const seen = new Set(input.listed);
   const out: { uid: number; mail: DeskSourceMail }[] = [];
   for (const c of [...candidates].sort((a, b) => b.uid - a.uid)) {
