@@ -17,7 +17,7 @@
  * become the output's `junk`, without bodies. An account whose junk cannot be read is named in `problems` and adds none.
  */
 import { parseArgs } from "node:util";
-import { bodyTargets, unreadTargets, toDeskMail, readFirstParagraph, type EmailListEntry } from "../../src/mail";
+import { bodyTargets, unreadTargets, toDeskMail, readMailPreview, type EmailListEntry } from "../../src/mail";
 import type { DeskMailHeaders, DeskMailInvitation, DeskMailLink, DeskSourceMail, DeskSourceSentMail } from "../../src/cortex-contract";
 import type { DeskSourceOutput } from "../../src/contract";
 import { errorText, readHeaders, readInvitations, readLinks, readLookback, readSent } from "../../src/imap";
@@ -83,12 +83,12 @@ for (const account of values.account ?? []) {
   }
   const replies = new Set(sent.flatMap(m => (m.replies ?? []).map(reply => reply.id)));
   const unread = unreadTargets(listed, Number(values.bodies));
-  const paragraphs = new Map<number, string | undefined>();
+  const previews = new Map<number, Awaited<ReturnType<typeof readMailPreview>>>();
   for (const m of bodyTargets(listed, Number(values.bodies), replies)) {
     try {
-      paragraphs.set(m.uid, await readFirstParagraph(run, account, m.uid, m.subject));
+      previews.set(m.uid, await readMailPreview(run, account, m.uid, m.subject));
     } catch {
-      paragraphs.set(m.uid, m.snippet);
+      warn(`Could not read body of UID ${m.uid}, using the listing snippet.`);
     }
   }
   const orEmpty = <V>(what: string) => (err: unknown): Map<number, V> => {
@@ -110,12 +110,13 @@ for (const account of values.account ?? []) {
     invitationsRead,
   ]);
   for (const m of listed) {
-    const item = toDeskMail(m, account, paragraphs.get(m.uid) ?? m.snippet);
+    const preview = previews.get(m.uid);
+    const item = toDeskMail(m, account, preview?.firstParagraph ?? m.snippet);
     const h = headers.get(m.uid);
     const l = links.get(m.uid);
     const found = invitations.get(m.uid);
     const invitation = found && invitationOpen(found, lookback.replies, now) ? found : undefined;
-    items.push({ ...item, ...(h ? { headers: h } : {}), ...(l ? { links: l } : {}), ...(invitation ? { invitation } : {}) });
+    items.push({ ...item, ...(preview?.firstParagraphIsReply ? { firstParagraphIsReply: true } : {}), ...(h ? { headers: h } : {}), ...(l ? { links: l } : {}), ...(invitation ? { invitation } : {}) });
   }
   for (const o of older) {
     const h = headers.get(o.uid);

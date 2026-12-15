@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { appleMailUrl, bodyTargets, firstParagraph, firstParagraphOfHtml, parseFrom, readFirstParagraph, toDeskMail, type EmailListEntry } from "../src/mail";
+import { appleMailUrl, bodyTargets, firstParagraph, firstParagraphOfHtml, parseFrom, readFirstParagraph, readMailPreview, toDeskMail, type EmailListEntry } from "../src/mail";
 import { htmlText } from "../src/html-text";
 
 it("parses a display name and address, lower-casing the address", () => {
@@ -142,4 +142,13 @@ it("reads older replies to sent mail within a bounded extra batch", () => {
   const replies = new Set(["2@x", "1@x"]);
   expect(bodyTargets(listed, 1, replies).map(m => m.uid)).toEqual([4, 2]);
   expect(bodyTargets(listed, 0, replies)).toEqual([]);
+});
+
+it("only identifies a preview as the full reply when no further authored text follows", async () => {
+  const read = (text: string, html = "") => readMailPreview(fakeEmail(text, html).run, "work", 7);
+  expect(await read("Done.\n\nExcept the figures.")).toEqual({ firstParagraph: "Done.", firstParagraphIsReply: false });
+  expect(await read("Done!\n\n> Please check.")).toEqual({ firstParagraph: "Done!", firstParagraphIsReply: true });
+  expect(await read("(no body)", "<p>Done.</p><p>Except the figures.</p>")).toEqual({ firstParagraph: "Done.", firstParagraphIsReply: false });
+  expect(await read("(no body)", "<p>done</p><p>--</p><p>Ada</p>")).toEqual({ firstParagraph: "done", firstParagraphIsReply: true });
+  expect((await read("(no body)", "<blockquote>Done</blockquote>")).firstParagraphIsReply).toBe(false);
 });

@@ -1,7 +1,8 @@
 import type { DeskSourceMail } from "./cortex-contract";
 import { appleMailUrl } from "./apple-mail-url";
 import { bareMessageId } from "./move";
-import { htmlText } from "./html-text";
+import { sentText } from "./sent";
+import { HTML_TEXT_MAX, htmlText } from "./html-text";
 
 export { appleMailUrl };
 
@@ -70,9 +71,16 @@ export function firstParagraphOfHtml(getHtmlOutput: string, subject?: string): s
  * only when the CLI has none, the HTML body. `run` takes the `email` CLI's arguments and returns what it prints.
  */
 export async function readFirstParagraph(run: (args: string[]) => Promise<string>, account: string, uid: number, subject?: string): Promise<string | undefined> {
+  return (await readMailPreview(run, account, uid, subject)).firstParagraph;
+}
+
+export async function readMailPreview(run: (args: string[]) => Promise<string>, account: string, uid: number, subject?: string) {
   const text = await run(["get", "-a", account, "-u", String(uid)]);
-  if (!hasNoTextBody(text)) return firstParagraph(text, subject);
-  return firstParagraphOfHtml(await run(["get", "--html", "-a", account, "-u", String(uid)]), subject);
+  const html = hasNoTextBody(text) ? bodyOf(await run(["get", "--html", "-a", account, "-u", String(uid)])) : undefined;
+  const body = html === undefined ? bodyOf(text) : htmlText(html);
+  const firstParagraph = paragraphOf(body, subject);
+  const complete = html === undefined || (html.length <= HTML_TEXT_MAX && !/<blockquote\b/i.test(html));
+  return { firstParagraph, firstParagraphIsReply: complete && !!firstParagraph && sentText(body) === firstParagraph };
 }
 
 /**
