@@ -72,16 +72,25 @@ const problems: string[] = [];
 let junkRead = false;
 for (const account of values.account ?? []) {
   const listed = JSON.parse(await run(["list", "-a", account, "-s", values.days ?? "3", "-l", values.limit ?? "40", "-o", "json"])) as EmailListEntry[];
+  const warn = (line: string): void => void process.stderr.write(`desk-mail: ${account}: ${line}\n`);
+  const sent: DeskSourceSentMail[] = [];
+  if (values.sent) {
+    try {
+      sent.push(...(await readSent(account, { days: sentDays, limit: sentLimit, warn })));
+    } catch (err) {
+      warn(`sent mail was not read: ${errorText(err)}`);
+    }
+  }
+  const replies = new Set(sent.flatMap(m => (m.replies ?? []).map(reply => reply.id)));
   const unread = unreadTargets(listed, Number(values.bodies));
   const paragraphs = new Map<number, string | undefined>();
-  for (const m of bodyTargets(listed, Number(values.bodies))) {
+  for (const m of bodyTargets(listed, Number(values.bodies), replies)) {
     try {
       paragraphs.set(m.uid, await readFirstParagraph(run, account, m.uid, m.subject));
     } catch {
       paragraphs.set(m.uid, m.snippet);
     }
   }
-  const warn = (line: string): void => void process.stderr.write(`desk-mail: ${account}: ${line}\n`);
   const orEmpty = <V>(what: string) => (err: unknown): Map<number, V> => {
     warn(`${what} were not read: ${errorText(err)}`);
     return new Map();
@@ -119,13 +128,7 @@ for (const account of values.account ?? []) {
     problems.push(`${account}: junk mail was not read: ${errorText(err)}`);
     warn(`junk mail was not read: ${errorText(err)}`);
   }
-  if (values.sent) {
-    try {
-      items.push(...(await readSent(account, { days: sentDays, limit: sentLimit, warn })));
-    } catch (err) {
-      warn(`sent mail was not read: ${errorText(err)}`);
-    }
-  }
+  items.push(...sent);
 }
 
 const output: DeskSourceOutput = { capabilities: ["attention"], items, ...(junkRead ? { junk } : {}), ...(problems.length ? { problems } : {}) };

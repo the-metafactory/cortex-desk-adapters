@@ -136,3 +136,10 @@ it("skips a plain-text first line that repeats the subject, and keeps it without
 it("keeps a paragraph that only starts with the subject", () => {
   expect(firstParagraph(getOutput("Invoice 42 is overdue since Monday."), "Invoice")).toBe("Invoice 42 is overdue since Monday.");
 });
+
+it("reads older replies to sent mail within a bounded extra batch", () => {
+  const listed = [4, 3, 2, 1].map(uid => listEntry(uid, true));
+  const replies = new Set(["2@x", "1@x"]);
+  expect(bodyTargets(listed, 1, replies).map(m => m.uid)).toEqual([4, 2]);
+  expect(bodyTargets(listed, 0, replies)).toEqual([]);
+});

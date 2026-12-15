@@ -1,5 +1,6 @@
 import type { DeskSourceMail } from "./cortex-contract";
 import { appleMailUrl } from "./apple-mail-url";
+import { bareMessageId } from "./move";
 import { htmlText } from "./html-text";
 
 export { appleMailUrl };
@@ -78,8 +79,13 @@ export async function readFirstParagraph(run: (args: string[]) => Promise<string
  * The messages whose body is read: the newest `count` listed INBOX messages, read or unread, and the newest `count`
  * unread ones beyond them. A read message can still wait in the inbox, and its card needs the paragraph too.
  */
-export function bodyTargets(listed: EmailListEntry[], count: number): EmailListEntry[] {
-  return [...new Set([...listed.slice(0, count), ...unreadTargets(listed, count)])];
+export function bodyTargets(listed: EmailListEntry[], count: number, replies?: ReadonlySet<string>): EmailListEntry[] {
+  const targets = new Set([...listed.slice(0, count), ...unreadTargets(listed, count)]);
+  if (replies?.size) {
+    const older = listed.filter(m => !targets.has(m) && replies.has(bareMessageId(m.messageId)));
+    for (const m of older.slice(0, count)) targets.add(m);
+  }
+  return [...targets];
 }
 
 /** The newest `count` unread listed messages: the ones whose links are read. */
