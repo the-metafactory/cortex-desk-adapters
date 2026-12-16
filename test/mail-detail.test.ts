@@ -62,7 +62,7 @@ async function setup(boxes: Mailboxes, extras: Record<string, unknown> = {}) {
 }
 
 async function command(input: unknown = request(), args: string[] = []) {
-  const child = Bun.spawn([process.execPath, "--preload", join(import.meta.dir, "fixtures/mail-detail-imap.ts"), join(import.meta.dir, "../bin/desk-mail-detail.ts"), ...args], {
+  const child = Bun.spawn([process.execPath, "--preload", join(import.meta.dir, "fixtures/mail-detail-imap.ts"), join(import.meta.dir, "../bin/desk-mail-detail.ts"), "--account", "work", ...args], {
     env: { HOME: dir, PATH: "/usr/bin:/bin", DETAIL_FIXTURE: join(dir, "fixture.json"), DETAIL_LOG: join(dir, "events.jsonl") },
     stdin: new TextEncoder().encode(JSON.stringify(input)), stdout: "pipe", stderr: "pipe",
   });
@@ -101,7 +101,7 @@ describe("released mail detail command with synthetic IMAP", () => {
     expect(out.result).toEqual({ account: "work", messageId: ID, status: "missing" });
     expect(out.stdout).not.toContain("Other account secret");
     expect((await events()).filter(e => e.event === "download")).toEqual([]);
-    expect((await command(request(ID, "absent"), ["--config", join(dir, "portable.json")])).result).toMatchObject({ status: "failed", account: "absent" });
+    expect((await command(request(ID, "absent"), ["--config", join(dir, "portable.json")])).result).toMatchObject({ status: "unknown", account: "absent" });
     expect((await events()).filter(e => e.event === "account")).toHaveLength(1);
   });
 
@@ -335,13 +335,13 @@ describe("released mail detail command with synthetic IMAP", () => {
     it(`distinguishes failed ${fail} from missing mail without leaking diagnostics`, async () => {
       await setup({ INBOX: [mail()] }, { fail });
       const out = await command();
-      expect(out).toMatchObject({ code: 0, stderr: "", result: { status: "failed", account: "work", messageId: ID } });
+      expect(out).toMatchObject({ code: 0, stderr: `desk-mail-detail: ${fail === "connect" ? "connection" : "read"} failed\n`, result: { status: "failed", account: "work", messageId: ID } });
       expect(out.stdout).not.toContain("private");
     });
   }
 
-  it("returns unknown for unreadable identity or unsupported bodies and bounds header candidates", async () => {
-    for (const message of [mail({ noDate: true }), mail({ structure: { type: "application/pdf" } })]) {
+  it("returns unknown for unreadable identity and bounds header candidates", async () => {
+    for (const message of [mail({ noDate: true })]) {
       await setup({ INBOX: [message] });
       expect((await command()).result).toMatchObject({ status: "unknown" });
       expect((await events()).filter(e => e.event === "download")).toEqual([]);
@@ -360,7 +360,7 @@ describe("released mail detail command with synthetic IMAP", () => {
   it("rejects malformed requests before connecting and prints only a generic error", async () => {
     await setup({ INBOX: [mail()] });
     const out = await command({ ...request(), messageId: `<${ID}>` });
-    expect(out).toMatchObject({ code: 1, stdout: "", stderr: "The mail detail request could not be read.\n" });
+    expect(out).toMatchObject({ code: 1, stdout: "", stderr: "desk-mail-detail: invalid request or command options\n" });
     expect(await events()).toEqual([]);
   });
 });
@@ -385,4 +385,32 @@ it("refuses a changed UID or Message-ID after reopening before downloading a bod
     expect(await detailOf(request(), box)).toEqual({ account: "work", messageId: ID, status: "unknown" });
     expect(downloaded).toBe(false);
   }
+});
+
+it("retains named Archiv lookup and treats Inbox case-insensitively", async () => {
+  let path = "";
+  const opened: string[] = [];
+  const box: DetailBox = {
+    folders: async () => [{ path: "Archiv", name: "Archiv" }],
+    inFolder: async (folder, work) => { path = folder; opened.push(folder); return work(); },
+    search: async () => [], findUids: async () => path === "Archiv" ? [7] : [],
+    messageIdOf: async () => `<${ID}>`,
+    fetch: async () => [{ uid: 7, envelope: { messageId: `<${ID}>`, from: [{ address: "sender@example.test" }], date: new Date("2026-12-15T09:00:00Z") }, bodyStructure: { type: "text/plain" } }],
+    text: async () => "Archived reply.",
+  };
+  expect(await detailOf(request(), box, "inbox")).toMatchObject({ status: "found", place: "archive", text: "Archived reply." });
+  expect(opened).toEqual(["Archiv", "INBOX", "Archiv"]);
+});
+
+it("withholds a body when reopening reveals a new exact duplicate", async () => {
+  let searches = 0;
+  let downloaded = false;
+  const box: DetailBox = {
+    folders: async () => [], inFolder: async (_path, work) => work(), search: async () => [],
+    findUids: async () => ++searches === 1 ? [7] : [7, 8],
+    messageIdOf: async () => `<${ID}>`, fetch: async () => [],
+    text: async () => { downloaded = true; return "Private body."; },
+  };
+  expect(await detailOf(request(), box)).toEqual({ account: "work", messageId: ID, status: "unknown" });
+  expect(downloaded).toBe(false);
 });

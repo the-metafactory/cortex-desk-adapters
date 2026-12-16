@@ -74,10 +74,10 @@ The account label identifies this source. It does not configure the personal `em
 With Cortex v6.69.0 or later, set `mc.desk.mail.actions.detail` to:
 
 ```yaml
-detail: [/absolute/path/to/bun, /absolute/path/to/cortex-desk-adapters/bin/desk-mail-detail.ts, --config, /absolute/path/to/mail.json]
+detail: [/absolute/path/to/bun, /absolute/path/to/cortex-desk-adapters/bin/desk-mail-detail.ts, --account, personal, --config, /absolute/path/to/mail.json]
 ```
 
-Use the same account file that `threva setup` writes and the same account labels as `desk-imap`. The command reads `{ "action": "detail", "account": "personal", "messageId": "reply@example.org" }` from stdin. It looks up only that exact Message-ID in the account's Inbox, Archive and Sent, including older Sent messages referenced by the reply. It returns complete current paragraphs separately from definite trailing quotes, with explicit `truncated` and unavailable statuses. Reads use EXAMINE and BODY.PEEK; no remote content is fetched and no message is marked read. Listing mail does not invoke this reader.
+Pass `--account` once per account granted detail access. Use the same account file that `threva setup` writes and the same account labels as `desk-imap`. The command reads `{ "action": "detail", "account": "personal", "messageId": "reply@example.org" }` from stdin. It looks up only that exact Message-ID in the account's Inbox, Archive and Sent, including older Sent messages referenced by the reply. It returns complete current paragraphs separately from definite trailing quotes, with explicit `truncated` and unavailable statuses. Reads use EXAMINE and BODY.PEEK; no remote content is fetched and no message is marked read. Listing mail does not invoke this reader.
 
 Threva's adapter release target is **v0.6.0**. Pin that published tag with its matching archive checksum; the older v0.5.0 package does not include this command. [Release notes](docs/release-0.6.0.md) record the synthetic integration evidence (Refs #89).
 

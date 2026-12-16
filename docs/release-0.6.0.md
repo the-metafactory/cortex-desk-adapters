@@ -2,7 +2,7 @@
 
 Refs #89. This version prepares `desk-mail-detail`, the on-demand reader for complete replies and referenced correspondence. Publishing the tag and updating Threva's archive checksum follow review and merge; this file does not assert that a release exists.
 
-The portable package and executable registry include `desk-mail-detail`. Personal installations use it without `--config`, reading the existing email CLI config; portable installations supply the mail account file that `threva setup` writes. Existing source previews, status-only history commands and flags are unchanged. No calendar or mail grants change.
+The portable package and executable registry include `desk-mail-detail`. Personal installations use it without `--config`, reading the existing email CLI config; portable installations supply the mail account file that `threva setup` writes. Existing source previews, status-only history commands and flags are unchanged. Calendar grants and existing mail actions are unchanged. The detail reader requires an explicit `--account` grant for each account it may read.
 
 The Cortex dependency is pinned to the commit of [v6.69.0](https://github.com/the-metafactory/cortex/releases/tag/v6.69.0), `e3a0523ce476b3e3b97090172795350462cd88e2`. Both runtime validation and TypeScript declarations come from its `./desk-sdk` export (SDK 1.26.0). The reader consumes `MailDetailCommandRequestSchema` and emits `MailDetailCommandResultSchema`; there is no copied wire contract.
 
@@ -15,7 +15,7 @@ mc:
   desk:
     mail:
       actions:
-        detail: [/absolute/path/to/bun, /absolute/path/to/cortex-desk-adapters/bin/desk-mail-detail.ts, --config, /absolute/path/to/mail.json]
+        detail: [/absolute/path/to/bun, /absolute/path/to/cortex-desk-adapters/bin/desk-mail-detail.ts, --account, personal, --config, /absolute/path/to/mail.json]
         timeoutSeconds: 12
 ```
 
@@ -28,7 +28,7 @@ Selected inline parts share a 256 KiB decoded UTF-8 byte budget, including parag
 Run on the host with:
 
 ```sh
-bun test test/mail-detail.test.ts test/history.test.ts test/move.test.ts test/cortex-contract.test.ts test/check-portable.test.ts
+bun test test/mail-detail.test.ts test/mail-detail-command.test.ts test/history.test.ts test/move.test.ts test/cortex-contract.test.ts test/check-portable.test.ts
 bunx tsc --noEmit
 bunx tsc --noEmit -p personal
 ```
@@ -50,3 +50,9 @@ The corrected command tests preserve text around images, HTML bodies with separa
 After correction, `bun test test/mail-detail.test.ts` passed all 33 tests with zero failures; root and personal typechecks also passed. This supplies the multipart regression evidence for `adapter-reply-detail-verified` (Refs #89). Independent read-only review found no code blockers and identified the single-part documentation that this correction updates.
 
 The second review pass reproduced extra blank separators and unbounded downloads of tiny parts: the focused command suite reported `33 pass`, `9 fail` before correction and `42 pass`, `0 fail` after correction. The new synthetic fixtures cover empty plain-text and HTML parts around images, the exact byte budget without unused separators, and 50, 51 and 1,000 selected parts through both personal and portable configurations. The latter cases make exactly 50 downloads, preserve the last allowed paragraph and flag any skipped parts. The personal typecheck also passed. These checks extend the evidence for `adapter-reply-detail-verified` (Refs #89).
+
+## Base merge verification
+
+The node #89 base merge retains explicit account grants, direct IMAP flags, readable alternative fallback, related-part root selection and safe failure diagnostics from main, together with the bounded multipart reader. Unsupported or empty bodies return a silent typed `failed`; thrown provider failures print only a fixed stage diagnostic. HTML and truncated bodies retain quotations inline. Both command fixture suites remain: `test/mail-detail-command.test.ts` retains main's tests, and `test/mail-detail.test.ts` covers personal and portable configuration and the read limits. Added regressions preserve the `Archiv` folder fallback, case-insensitive Inbox handling and rejection of duplicates appearing after a folder is reopened.
+
+On this host, the focused command suites passed all 49 tests. Root and personal typechecks passed. The final `bun test && bunx tsc --noEmit` passed with 563 tests passed, 18 existing macOS binary tests skipped and zero failures. Independent read-only review found no remaining merge blockers. All mail fixtures are synthetic. Refs #89.

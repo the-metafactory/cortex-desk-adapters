@@ -196,26 +196,26 @@ mc:
 
 ### Read a complete reply on demand
 
-`desk-mail-detail [--config <path>] [--mailbox INBOX]` is the reader for `mc.desk.mail.actions.detail` in Cortex v6.69.0 (Desk SDK 1.26.0). Its schemas and types come directly from that tagged Cortex release, pinned at `e3a0523ce476b3e3b97090172795350462cd88e2`. It accepts one strict request on stdin:
+`desk-mail-detail --account <name>... [--config <path>] [--mailbox INBOX]` is the reader for `mc.desk.mail.actions.detail` in Cortex v6.69.0 (Desk SDK 1.26.0). Its schemas and types come directly from that tagged Cortex release, pinned at `e3a0523ce476b3e3b97090172795350462cd88e2`. It accepts one strict request on stdin:
 
 ```json
 {"action":"detail","account":"example","messageId":"reply@example.org"}
 ```
 
-It prints one SDK result with the same account and bare Message-ID. `status: "found"` includes `place` (`inbox`, `archive` or `sent`), the sender address as `from`, recipient addresses as `to` (To and Cc, at most 100), the envelope date as `receivedAt`, all current paragraphs in `text`, optional trailing `quoted` text, `truncated`, and at most 100 parent `references` (closest last, including In-Reply-To). It separates only a trailing run of explicit `>` quotes, with its recognized attribution line. Interleaved answers, uncertain quotations, signatures and HTML quotations stay in `text` so feedback cannot silently disappear. HTML becomes visible plain text through the same safe converter as previews; no HTML, script, image or link is executed or fetched.
+It prints one SDK result with the same account and bare Message-ID. `status: "found"` includes `place` (`inbox`, `archive` or `sent`), the sender address as `from`, recipient addresses as `to` (To and Cc, at most 100), the envelope date as `receivedAt`, all current paragraphs in `text`, optional trailing `quoted` text, `truncated`, and at most 100 parent `references` (closest last, including In-Reply-To). For complete plain-text bodies, it separates only a trailing run of explicit `>` quotes, with its recognized attribution line. HTML and truncated bodies retain quotations inline. Interleaved answers, uncertain quotations, signatures and HTML quotations stay in `text` so feedback cannot silently disappear. HTML becomes visible plain text through the same safe converter as previews; no HTML, script, image or link is executed or fetched.
 
-Lookup is restricted to the requested account's configured Inbox, its Archive and up to three recognized Sent folders. IMAP substring search results are checked against the exact Message-ID. Multiple exact copies, including copies across folders, return `unknown` before a body is read; more than 100 search candidates in a folder also returns `unknown`. `missing` means no exact match in those folders. Incomplete identity or an unsupported body returns `unknown`; a failed connection, config, search or body read returns `failed`. These typed results exit 0. An invalid request exits 1 with a generic sentence, and no connection. Provider diagnostics and private body text are never logged.
+Lookup is restricted to the requested account's Inbox, an optional configured Inbox, its Archive and up to three recognized Sent folders. IMAP substring search results are checked against the exact Message-ID. Multiple exact copies, including copies across folders, return `unknown` before a body is read; more than 100 search candidates in a folder also returns `unknown`. `missing` means no exact match in those folders. Incomplete identity returns `unknown`; an unsupported or empty body returns `failed`; a failed connection, config, search or body read returns `failed`. These typed results exit 0. An invalid request exits 1 with a generic sentence, and no connection. Provider diagnostics and private body text are never logged.
 
-Inline text parts are read in MIME order, choosing plain text over HTML only within each `multipart/alternative`. Mixed bodies retain text around inline images and separate footers; attachments and embedded forwarded messages are excluded. At most 50 selected parts are downloaded; any additional selected parts set `truncated: true`. Selected parts share a 256 KiB decoded UTF-8 byte budget, including paragraph separators, with a one-byte clipping probe on each download. Empty rendered parts add no paragraph separator, but their downloaded bytes still count toward the budget. `truncated: true` flags a clipped or skipped selected part, and conservatively flags a part whose encoded size exceeds the remaining budget, since decoding can itself be capped. Folders use EXAMINE and downloads use BODY.PEEK, so mail stays unread. There is no date window: a referenced Sent message from years earlier can be read. Cortex performs the bounded parent traversal and checks the prior sender or Sent recipients and date; the adapter makes no topic guesses. List sources continue to emit their lightweight previews and never invoke this reader.
+Inline text parts are read in MIME order, preferring readable plain text over HTML within each `multipart/alternative` and respecting the root of `multipart/related`. Mixed bodies retain text around inline images and separate footers; attachments and embedded forwarded messages are excluded. At most 50 selected parts are downloaded; any additional selected parts set `truncated: true`. Selected parts share a 256 KiB decoded UTF-8 byte budget, including paragraph separators, with a one-byte clipping probe on each download. Empty alternatives may fall back to another readable representation within the same limits. Empty rendered parts add no paragraph separator, but their downloaded bytes still count toward the budget. `truncated: true` flags a clipped or skipped selected part, and conservatively flags a part whose encoded size exceeds the remaining budget, since decoding can itself be capped. Folders use EXAMINE and downloads use BODY.PEEK, so mail stays unread. There is no date window: a referenced Sent message from years earlier can be read. Cortex performs the bounded parent traversal and checks the prior sender or Sent recipients and date; the adapter makes no topic guesses. List sources continue to emit their lightweight previews and never invoke this reader.
 
-For personal installations, omit `--config` to use the `email` CLI's `~/.config/email/config.json` and its existing secret resolution. For portable installations use the account file that `threva setup` writes; no personal command is needed:
+Pass `--account` once per granted account; an ungranted account returns `unknown` before configuration or connection. For personal installations, omit `--config` to use the `email` CLI's `~/.config/email/config.json` and its existing secret resolution. For portable installations use the account file that `threva setup` writes; no personal command is needed:
 
 ```yaml
 mc:
   desk:
     mail:
       actions:
-        detail: [/absolute/path/to/bun, /absolute/path/to/cortex-desk-adapters/bin/desk-mail-detail.ts, --config, /absolute/path/to/mail.json]
+        detail: [/absolute/path/to/bun, /absolute/path/to/cortex-desk-adapters/bin/desk-mail-detail.ts, --account, personal, --config, /absolute/path/to/mail.json]
         timeoutSeconds: 12
 ```
 
@@ -406,3 +406,40 @@ bun install
 bun test
 bunx tsc --noEmit
 ```
+
+## On-demand IMAP reply details
+
+Adapter v0.6.0 provides `desk-mail-detail` for Cortex v6.69.0 or newer
+(Desk API 2.21.0, Desk SDK 1.26.0). Set it as a mail action alongside your
+existing sources and actions. For the personal `desk-mail` source, the
+command reads the same account configuration as the `email` CLI. Pass
+`--account` once per account allowed to serve detail.
+
+```yaml
+mc:
+  desk:
+    mail:
+      actions:
+        detail: [/path/to/cortex-desk-adapters/bin/desk-mail-detail.ts, --account, work, --account, personal]
+```
+
+For portable `desk-imap`, pass the same `--account` and `--config` as the
+source. For a source configured directly, pass the source's `--host`,
+`--user`, optional `--port`, `--starttls`, and `--password-env`, with one
+explicit `--account` matching the account label in the source (default
+`mail`). Pass `--mailbox` for a custom portable source folder. The command
+also searches that account's Inbox, Archive and Sent folders.
+
+The reader checks the full Message-ID before downloading any text and
+withholds ambiguous matches. It opens folders read-only and uses
+`BODY.PEEK`. It returns plain text, preserves paragraphs, and separates
+a clear trailing plain-text quote. HTML is converted to visible text
+locally, with uncertain quotes inline. Selected text parts share a
+256 KiB decoded UTF-8 byte budget and a 50-part download limit; clipping or skipping a selected part is explicit
+in `truncated`. No remote HTML resources are fetched. List sources keep their existing preview limits.
+
+Run the synthetic command tests with `bun test test/mail-detail.test.ts test/mail-detail-command.test.ts`.
+The fixture preload at `test/fixtures/imap-detail.ts` can drive both
+`desk-imap` and `desk-mail-detail` with account `fixture`, host
+`fixture.example.test`, user `fixture@example.test`, and
+`DESK_IMAP_PASSWORD=fixture-only` without contacting a mail server.
