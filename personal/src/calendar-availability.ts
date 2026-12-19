@@ -8,8 +8,8 @@ export const ExchangeAvailabilitySchema = z.object({
   from: instant,
   to: instant,
   calendar: z.object({ id: z.string().min(1), name: z.string().min(1) }),
-  complete: z.boolean(),
-  moreAvailable: z.boolean().nullable(),
+  complete: z.boolean().nullish(),
+  moreAvailable: z.boolean().nullish(),
   problems: z.array(z.string()),
   events: z.array(z.object({ id: z.string().min(1), start: instant, end: instant, allDay: z.boolean(), title: z.string(), legacyFreeBusyStatus: z.string().min(1), propertiesLoaded: z.boolean() }).refine(event => Date.parse(event.end) > Date.parse(event.start), "event end must be after start")),
 }).refine(report => Date.parse(report.to) > Date.parse(report.from), "query end must be after start");
@@ -57,6 +57,28 @@ function selectWindowEvents(report: z.infer<typeof ExchangeAvailabilitySchema>, 
   return report.events.filter(event => Date.parse(event.start) < to && Date.parse(event.end) > from);
 }
 
+function coverageReasons(report: z.infer<typeof ExchangeAvailabilitySchema>): string[] {
+  const reasons: string[] = [];
+  if (report.moreAvailable !== false) reasons.push(report.moreAvailable ? "more-pages" : "missing-pagination");
+  if (!report.complete) reasons.push(report.complete === false ? "incomplete" : "missing-complete");
+  if (report.problems.length) reasons.push(`reader-problems=${report.problems.length}`);
+  const dropped = report.problems.filter(problem => problem === "An appointment has no valid stable identity or actual interval.").length;
+  if (dropped) reasons.push(`dropped=${dropped}`);
+  const from = Date.parse(report.from);
+  const to = Date.parse(report.to);
+  let missing = 0;
+  let outside = 0;
+  for (const event of report.events) {
+    if (!event.propertiesLoaded) missing++;
+    if (!(Date.parse(event.start) < to && Date.parse(event.end) > from)) outside++;
+  }
+  const propertyFailures = report.problems.filter(problem => problem === "An appointment could not load its availability properties.").length;
+  missing = Math.max(missing, propertyFailures);
+  if (missing) reasons.push(`properties-missing=${missing}`);
+  if (outside) reasons.push(`outside-window=${outside}`);
+  return reasons;
+}
+
 export function fromRawExchange(input: unknown, window?: CalendarWindow): DeskSourceOutput {
   const report = ExchangeAvailabilitySchema.parse(input);
   const selected = window ? selectWindowEvents(report, window) : report.events;
@@ -73,6 +95,16 @@ export function fromRawExchange(input: unknown, window?: CalendarWindow): DeskSo
       provenance: `EWS.Appointment.LegacyFreeBusyStatus.${event.legacyFreeBusyStatus}`,
     },
   }));
-  const complete = report.complete && report.moreAvailable === false && report.problems.length === 0 && report.events.every(event => event.propertiesLoaded && Date.parse(event.start) < Date.parse(report.to) && Date.parse(event.end) > Date.parse(report.from));
-  return { capabilities: ["calendar"], events, calendarCoverage: { from: window?.from ?? report.from, to: window?.to ?? report.to, calendars: [{ id: report.calendar.id, name: "Exchange" }], status: complete ? "complete" : "partial", provenance: "EWS.CalendarView.MoreAvailable" } };
+  const reasons = coverageReasons(report);
+  return {
+    capabilities: ["calendar"],
+    events,
+    calendarCoverage: {
+      from: window?.from ?? report.from,
+      to: window?.to ?? report.to,
+      calendars: [{ id: report.calendar.id, name: "Exchange" }],
+      status: reasons.length ? "partial" : "complete",
+      provenance: ["EWS.CalendarView.MoreAvailable", ...reasons].join(" "),
+    },
+  };
 }

@@ -95,3 +95,62 @@ it("matches the provider's setDate end when Santiago skips midnight", () => {
   });
   expect(probe.stdout.toString().trim()).toBe("1 2");
 });
+
+it("reports partial evidence across the raw window without copying reader text", () => {
+  const provenance = "EWS.CalendarView.MoreAvailable";
+  const cases: [Record<string, unknown>, string][] = [
+    [{ moreAvailable: true }, "more-pages"],
+    [{ moreAvailable: null }, "missing-pagination"],
+    [{ moreAvailable: undefined }, "missing-pagination"],
+    [{ complete: undefined }, "missing-complete"],
+    [{ complete: false }, "incomplete"],
+    [{ problems: ["private text", "second private text"] }, "reader-problems=2"],
+    [{ problems: ["An appointment has no valid stable identity or actual interval."] }, "reader-problems=1 dropped=1"],
+    [{ problems: ["An appointment could not load its availability properties."] }, "reader-problems=1 properties-missing=1"],
+    [{ events: [{ ...event("private", before, from), propertiesLoaded: false }] }, "properties-missing=1"],
+    [{ events: [event("secret", after, "2026-11-03T13:00:00.000Z")] }, "outside-window=1"],
+  ];
+  for (const [fields, reason] of cases) {
+    const output = fromRawExchange({ ...report, ...fields }, window);
+    expect(output.calendarCoverage).toMatchObject({ status: "partial", provenance: provenance + " " + reason });
+  }
+  expect(fromRawExchange(report, window).calendarCoverage).toMatchObject({ status: "complete", provenance });
+});
+
+it("diagnoses five and seven day reads and clears the reasons on explicit completion", () => {
+  const directory = mkdtempSync(join(tmpdir(), "calendar-ordinary-"));
+  try {
+    const reader = join(directory, "reader");
+    writeFileSync(reader, '#!/bin/sh\ntest "$*" = "exchange availability-raw --next $EXPECTED" || exit 1\nprintf "%s" "$REPORT"\n', { mode: 0o700 });
+    for (const days of [5, 7]) {
+      const to = new Date(Date.parse(before) + days * 86400000).toISOString();
+      const run = (fields: Record<string, unknown> | string) => Bun.spawnSync({
+        cmd: [process.execPath, join(import.meta.dir, "../../bin/desk-calendar.ts"), "--exchange", "--availability", "--ical", reader, "--days", String(days)],
+        env: { EXPECTED: String(days), REPORT: typeof fields === "string" ? fields : JSON.stringify({ ...report, to, events: [], ...fields }) },
+      });
+      const partial = run({ complete: false, moreAvailable: true, problems: ["private text", "An appointment has no valid stable identity or actual interval."] });
+      expect(partial.exitCode).toBe(0);
+      expect(partial.stderr.toString()).toBe("");
+      expect(partial.stdout.toString()).not.toContain("private text");
+      expect(JSON.parse(partial.stdout.toString()).calendarCoverage).toMatchObject({
+        status: "partial", from: before, to,
+        provenance: "EWS.CalendarView.MoreAvailable more-pages incomplete reader-problems=2 dropped=1",
+      });
+      const malformed = run({ version: "private text" });
+      expect(malformed.exitCode).toBe(1);
+      expect(malformed.stdout.toString()).toBe("");
+      expect(malformed.stderr.toString()).toBe("desk-calendar: exchange invalid-report\n");
+      const broken = run('{"private text":');
+      expect(broken.exitCode).toBe(1);
+      expect(broken.stdout.toString()).toBe("");
+      expect(broken.stderr.toString()).toBe("desk-calendar: exchange invalid-json\n");
+      const recovered = run({});
+      expect(recovered.exitCode).toBe(0);
+      expect(JSON.parse(recovered.stdout.toString()).calendarCoverage).toMatchObject({
+        status: "complete", from: before, to, provenance: "EWS.CalendarView.MoreAvailable",
+      });
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
