@@ -27,7 +27,7 @@ mock.module("imapflow", () => ({
       assert.deepEqual(query, { headers: ["message-id"], flags: true });
       assert.deepEqual(options, { uid: true });
       const row = (uid: number, id: string) => ({
-        uid, headers: Buffer.from(`Message-ID: <${id}>\r\n\r\n`),
+        uid, headers: Buffer.from(`Message-ID:${id === "folded@example.test" ? "\r\n" : ""} <${id}>\r\n\r\n`),
         flags: new Set(this.id === "deleted@example.test" ? ["\\Deleted"] : []),
       });
       const first = row(8, this.id === "duplicate@example.test" ? this.id : "prefix-" + this.id);

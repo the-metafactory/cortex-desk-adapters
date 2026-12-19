@@ -17,6 +17,7 @@ async function check(localId: string, status: string, account = "fixture") {
 
 test("only an exact unique ID in the authorized account and mailbox is available", async () => {
   await check("reply", "available");
+  await check("folded", "available");
   await check("reply", "revoked", "other");
   await check("substring", "missing");
   await check("missing", "missing");

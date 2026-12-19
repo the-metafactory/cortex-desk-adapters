@@ -20,7 +20,7 @@ async function lookup(client: ImapFlow, mailbox: string, messageId: string) {
     let found = false;
     for (const row of rows) {
       if (!pending.delete(row.uid) || !row.flags || !row.headers) return "unverified";
-      const header = /^message-id:[ \t]*(?:<([^<>\s]+)>|([^<>\s]+))$/i.exec(row.headers.toString("utf8").trim());
+      const header = /^message-id:[ \t]*(?:<([^<>\s]+)>|([^<>\s]+))$/i.exec(row.headers.toString("utf8").replace(/\r\n(?=[ \t])/g, "").trim());
       if (!header) return "unverified";
       if ((header[1] ?? header[2]) !== messageId) continue;
       if (found || row.flags.has("\\Deleted")) return "unverified";
