@@ -124,9 +124,9 @@ it("diagnoses five and seven day reads and clears the reasons on explicit comple
     writeFileSync(reader, '#!/bin/sh\ntest "$*" = "exchange availability-raw --next $EXPECTED" || exit 1\nprintf "%s" "$REPORT"\n', { mode: 0o700 });
     for (const days of [5, 7]) {
       const to = new Date(Date.parse(before) + days * 86400000).toISOString();
-      const run = (fields: Record<string, unknown>) => Bun.spawnSync({
+      const run = (fields: Record<string, unknown> | string) => Bun.spawnSync({
         cmd: [process.execPath, join(import.meta.dir, "../../bin/desk-calendar.ts"), "--exchange", "--availability", "--ical", reader, "--days", String(days)],
-        env: { EXPECTED: String(days), REPORT: JSON.stringify({ ...report, to, events: [], ...fields }) },
+        env: { EXPECTED: String(days), REPORT: typeof fields === "string" ? fields : JSON.stringify({ ...report, to, events: [], ...fields }) },
       });
       const partial = run({ complete: false, moreAvailable: true, problems: ["private text", "An appointment has no valid stable identity or actual interval."] });
       expect(partial.exitCode).toBe(0);
@@ -140,6 +140,10 @@ it("diagnoses five and seven day reads and clears the reasons on explicit comple
       expect(malformed.exitCode).toBe(1);
       expect(malformed.stdout.toString()).toBe("");
       expect(malformed.stderr.toString()).toBe("desk-calendar: exchange invalid-report\n");
+      const broken = run('{"private text":');
+      expect(broken.exitCode).toBe(1);
+      expect(broken.stdout.toString()).toBe("");
+      expect(broken.stderr.toString()).toBe("desk-calendar: exchange invalid-json\n");
       const recovered = run({});
       expect(recovered.exitCode).toBe(0);
       expect(JSON.parse(recovered.stdout.toString()).calendarCoverage).toMatchObject({
