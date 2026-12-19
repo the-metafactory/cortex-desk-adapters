@@ -18,6 +18,8 @@ The raw Exchange report retains the provider folder display name. The Desk adapt
 
 The raw Exchange reader uses the service's public `LoadPropertiesForItems` operation in batches of at most 50 appointments. This is a local request bound, not an asserted Exchange service limit or a scheduling policy. A failed batch, mismatched response count, failed item response, or unreadable required property makes the report partial. Missing all-day metadata is never represented as a timed event.
 
+Exchange can return appointments ending exactly when the raw query starts. They have zero overlap. The adapter omits those rows only when all properties loaded, timestamps are precise to milliseconds, the reader confirmed completion with no problems and every other row overlaps. Earlier rows and rows starting at the upper bound still make coverage partial. This check precedes any narrowing to an invitation.
+
 ## Diagnose Exchange coverage
 
 Read `calendarCoverage.provenance` from the normal refresh. Complete reports retain `EWS.CalendarView.MoreAvailable`. A partial report appends space-separated codes from the entire raw window, before any narrowing. The adapter previously reduced these checks to one boolean. Extending the horizon cannot recover missing evidence.
