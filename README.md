@@ -416,3 +416,30 @@ The fixture preload at `test/fixtures/imap-detail.ts` can drive both
 `desk-imap` and `desk-mail-detail` with account `fixture`, host
 `fixture.example.test`, user `fixture@example.test`, and
 `DESK_IMAP_PASSWORD=fixture-only` without contacting a mail server.
+
+## Check mail evidence without reading the message
+
+`desk-mail-availability` checks one Message-ID in the configured mailbox
+(default `INBOX`). Use the source's exact `--account`, `--config` and
+`--mailbox` settings. For a direct connection use one explicit account
+and the same host, user and TLS options as `desk-imap`. Do not reuse an
+account label across different identities.
+
+The command reads one JSON request on stdin.
+
+```json
+{"action":"availability","account":"work","messageId":"reply@example.test"}
+```
+
+It returns only the account, Message-ID and status. It opens the mailbox
+read-only, searches by UID and checks only the Message-ID header and flags.
+It never follows a message to another folder or requests its body.
+
+- `available` means exactly one matching message exists without a deletion flag.
+- `missing` means a successful lookup found no exact match in this mailbox.
+- `revoked` means the requested account is outside the explicit allowlist.
+- `unverified` covers duplicates, deleted messages, incomplete results and
+  configuration or connection failures.
+
+Only `available` permits use of that evidence. Run the synthetic checks
+with `bun test test/mail-availability.test.ts`.
