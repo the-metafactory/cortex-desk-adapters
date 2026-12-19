@@ -18,6 +18,21 @@ The raw Exchange report retains the provider folder display name. The Desk adapt
 
 The raw Exchange reader uses the service's public `LoadPropertiesForItems` operation in batches of at most 50 appointments. This is a local request bound, not an asserted Exchange service limit or a scheduling policy. A failed batch, mismatched response count, failed item response, or unreadable required property makes the report partial. Missing all-day metadata is never represented as a timed event.
 
+## Diagnose Exchange coverage
+
+Read `calendarCoverage.provenance` from the normal refresh. Complete reports retain `EWS.CalendarView.MoreAvailable`. A partial report appends space-separated codes from the entire raw window, before any narrowing. The adapter previously reduced these checks to one boolean. Extending the horizon cannot recover missing evidence.
+
+| Code | Evidence |
+| --- | --- |
+| `more-pages` or `missing-pagination` | EWS reported more results or did not confirm the final page. |
+| `incomplete` or `missing-complete` | The reader denied or omitted completion. |
+| `reader-problems=N` | Total reader problems, including any recognized below. |
+| `dropped=N` | Reader v3 explicitly rejected rows for missing identity or invalid intervals. Cortex counts downstream validation drops separately. |
+| `properties-missing=N` | Larger of failed event flags and v3 property failure reports, including failures that can omit all-day rows. |
+| `outside-window=N` | Rows with no overlap with the raw half-open query interval. |
+
+Counts can overlap. Only known fixed reader messages contribute to specific problem counts. Unrecognized messages still block coverage. No reader text enters diagnostics. A subsequent clean read needs an explicit complete report and final page to clear the codes.
+
 ## Install and roll back the separate native reader
 
 Build with `mac/build-availability.sh /path/to/new-output-directory`. The build refuses an existing `desk-calendar-availability-v1`. Record the source revision, output SHA256, and code signature before installation. The original `desk-calendar-mac` stays unchanged.

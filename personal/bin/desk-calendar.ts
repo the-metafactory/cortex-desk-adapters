@@ -35,7 +35,14 @@ const days = window ? String(exchangeDays(window)) : values.days ?? "5";
 let output: DeskSourceOutput;
 if (values.exchange) {
   if (values.availability) {
-    output = fromRawExchange(JSON.parse(await ical(["exchange", "availability-raw", "--next", days])), window);
+    const raw = await ical(["exchange", "availability-raw", "--next", days]);
+    try {
+      output = fromRawExchange(JSON.parse(raw), window);
+    } catch (error) {
+      const reason = error instanceof SyntaxError ? "invalid-json" : "invalid-report";
+      process.stderr.write(`desk-calendar: exchange ${reason}\n`);
+      process.exit(1);
+    }
   } else {
   const body = JSON.parse(await ical(["exchange", "list", "--next", days, "--compact", "--format", "json"])) as { events: ExchangeEvent[] };
   output = { capabilities: ["calendar"], events: dedupe(body.events.map(fromExchange)) };
