@@ -44,9 +44,23 @@ function subMillisecond(instant: string): boolean {
   return /\.\d{3}\d*[1-9]/.test(instant);
 }
 
-function selectWindowEvents(report: z.infer<typeof ExchangeAvailabilitySchema>, window: CalendarWindow) {
-  if (subMillisecond(report.from) || subMillisecond(report.to) ||
-      report.events.some(event => subMillisecond(event.start) || subMillisecond(event.end))) {
+type ExchangeReport = z.infer<typeof ExchangeAvailabilitySchema>;
+
+function exceedsPrecision(report: ExchangeReport): boolean {
+  return subMillisecond(report.from) || subMillisecond(report.to) ||
+    report.events.some(event => subMillisecond(event.start) || subMillisecond(event.end));
+}
+
+function withoutLowerEdge(report: ExchangeReport): ExchangeReport {
+  const from = Date.parse(report.from);
+  if (!report.events.some(event => Date.parse(event.end) === from)) return report;
+  if (exceedsPrecision(report) || report.events.some(event => !event.propertiesLoaded)) return report;
+  const candidate = { ...report, events: report.events.filter(event => Date.parse(event.end) !== from) };
+  return coverageReasons(candidate).length ? report : candidate;
+}
+
+function selectWindowEvents(report: ExchangeReport, window: CalendarWindow) {
+  if (exceedsPrecision(report)) {
     throw new Error("Exchange interval precision exceeds milliseconds.");
   }
   const from = Date.parse(window.from);
@@ -57,7 +71,7 @@ function selectWindowEvents(report: z.infer<typeof ExchangeAvailabilitySchema>, 
   return report.events.filter(event => Date.parse(event.start) < to && Date.parse(event.end) > from);
 }
 
-function coverageReasons(report: z.infer<typeof ExchangeAvailabilitySchema>): string[] {
+function coverageReasons(report: ExchangeReport): string[] {
   const reasons: string[] = [];
   if (report.moreAvailable !== false) reasons.push(report.moreAvailable ? "more-pages" : "missing-pagination");
   if (!report.complete) reasons.push(report.complete === false ? "incomplete" : "missing-complete");
@@ -80,7 +94,7 @@ function coverageReasons(report: z.infer<typeof ExchangeAvailabilitySchema>): st
 }
 
 export function fromRawExchange(input: unknown, window?: CalendarWindow): DeskSourceOutput {
-  const report = ExchangeAvailabilitySchema.parse(input);
+  const report = withoutLowerEdge(ExchangeAvailabilitySchema.parse(input));
   const selected = window ? selectWindowEvents(report, window) : report.events;
   const events = selected.map((event): DeskSourceEvent => ({
     id: event.id,

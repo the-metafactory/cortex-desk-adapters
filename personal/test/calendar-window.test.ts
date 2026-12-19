@@ -154,3 +154,45 @@ it("diagnoses five and seven day reads and clears the reasons on explicit comple
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+const edge = event("edge", "2026-11-03T08:00:00.000Z", "2026-11-03T10:00:00.000+01:00");
+
+it("excludes a proven lower-edge appointment from ordinary and targeted Exchange reads", () => {
+  const overlap = event("overlap", edge.start, "2026-11-03T09:00:00.001Z");
+  const data = { ...report, events: [edge, overlap, ...report.events] };
+  const ordinary = fromRawExchange(data);
+  expect(ordinary.calendarCoverage?.status).toBe("complete");
+  expect(ordinary.events?.map(row => row.id)).toEqual(["overlap", "left", "right", "span", "exact"]);
+  const targeted = fromRawExchange(data, window);
+  expect(targeted.calendarCoverage).toMatchObject({ status: "complete", from, to });
+  expect(targeted.events?.map(row => row.id)).toEqual(["span", "exact"]);
+  expect(fromRawExchange({ ...report, events: [edge] }).events).toEqual([]);
+});
+
+it("retains lower-edge evidence if any part of the raw report is incomplete", () => {
+  const data = { ...report, events: [edge] };
+  for (const fields of [
+    { moreAvailable: true }, { moreAvailable: null }, { complete: false }, { complete: undefined },
+    { problems: ["reader failure"] }, { events: [{ ...edge, propertiesLoaded: false }] },
+    { events: [edge, { ...report.events[0], propertiesLoaded: false }] },
+    { events: [edge, event("earlier", edge.start, "2026-11-03T08:59:59.999Z")] },
+    { events: [edge, event("later", after, "2026-11-03T13:00:00.000Z")] },
+  ]) {
+    const input = { ...data, ...fields };
+    const ordinary = fromRawExchange(input);
+    expect(ordinary.calendarCoverage?.status).toBe("partial");
+    expect(ordinary.events?.[0]?.id).toBe("edge");
+    expect(fromRawExchange(input, window).calendarCoverage?.status).toBe("partial");
+  }
+});
+
+it("cannot establish exact contact by truncating fractional milliseconds", () => {
+  for (const fields of [
+    { from: "2026-11-03T09:00:00.0001Z" },
+    { events: [{ ...edge, end: "2026-11-03T09:00:00.0001Z" }] },
+  ]) {
+    const input = { ...report, events: [edge], ...fields };
+    expect(fromRawExchange(input).calendarCoverage?.status).toBe("partial");
+    expect(() => fromRawExchange(input, window)).toThrow("precision");
+  }
+});
